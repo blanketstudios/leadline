@@ -156,6 +156,7 @@ async function readFiles(files: File[], allowTruncated: boolean) {
       throw failed.error;
     }
     if (!info) {
+      candidate = sorted[0];
       if (!S.info) throw new Error('It holds only annotations (for example a hypnogram). Open it together with its recording by selecting both files.');
       // A recording is open: add these annotations to it.
       const message = await addAnnotations(eeg, sorted, fileNotes);
@@ -404,7 +405,7 @@ function robust(c: WindowResult['channels'][number]) {
   } else {
     for (const v of c.data) if (!Number.isNaN(v)) mids.push(v);
   }
-  if (mids.length === 0) return { median: 0, spread: 1, peak: 1 };
+  if (mids.length === 0) return { median: 0, spread: 0, peak: 1 };
   mids.sort((a, b) => a - b);
   const median = mids[Math.floor(mids.length / 2)];
   if (c.mode === 'minmax') {
@@ -417,9 +418,9 @@ function robust(c: WindowResult['channels'][number]) {
     for (const v of mids) amps.push(Math.abs(v - median));
   }
   amps.sort((a, b) => a - b);
-  const peak = amps[amps.length - 1] || 1;
+  const peak = amps[amps.length - 1];
   const spread = amps[Math.floor(amps.length * 0.98)] || peak;
-  return { median, spread, peak };
+  return { median, spread, peak: peak || 1 };
 }
 
 function nice(v: number) {
@@ -438,12 +439,16 @@ function autoscale(win: WindowResult) {
     const r = robust(c);
     S.offsets[i] = r.median;
     S.tight[i] = !isEegLike(c);
-    S.scales[i] = S.tight[i] ? r.peak * 1.1 : nice(r.spread);
+    S.scales[i] = S.tight[i] ? r.peak * 1.1 : r.spread;
     if (!S.tight[i]) byUnit.set(c.unit, [...(byUnit.get(c.unit) ?? []), i]);
   });
-  for (const ids of byUnit.values()) {
-    const s = ids.map((i) => S.scales[i]).sort((a, b) => a - b);
-    const shared = s[Math.floor(s.length / 2)];
+  for (const [unit, ids] of byUnit) {
+    // A flat or missing row has no amplitude to contribute to the shared scale. A filter leaves rounding
+    // noise of a flat row that is not zero, far below one step of the recorder.
+    const ranges = (S.info?.signals ?? []).filter((c) => c.unit === unit).map((c) => Math.abs(c.physicalMax - c.physicalMin));
+    const floor = Math.max(0, ...ranges) * 1e-9;
+    const s = ids.map((i) => S.scales[i]).filter((v) => v > floor).sort((a, b) => a - b);
+    const shared = s.length ? nice(s[Math.floor(s.length / 2)]) : 1;
     for (const i of ids) S.scales[i] = shared;
   }
   S.rescale = false;
@@ -631,7 +636,7 @@ function draw() {
   const view = displayedView(S);
   $('clock').textContent = clockAt(view.start);
   $('clock').title = `${hms(view.start)} after the recording start`;
-  $('gain-out').textContent = `${S.gain >= 10 ? S.gain.toFixed(0) : S.gain.toFixed(1)}x`;
+  $('gain-out').textContent = `${S.gain.toFixed(S.gain >= 10 ? 0 : S.gain >= 1 ? 1 : 2)}x`;
   depthCanvas.setAttribute('aria-valuemax', String(Math.round(lastStart())));
   depthCanvas.setAttribute('aria-valuenow', String(Math.round(S.start)));
   depthCanvas.setAttribute('aria-valuetext', clockAt(S.start));
@@ -781,8 +786,9 @@ function renderFacts() {
 const SCHEME: Record<Hypnogram['scheme'], string> = { rk: 'R&K stages', aasm: 'AASM stages', mixed: 'R&K and AASM stages', none: 'unrecognised stages' };
 /** Counts only the epochs inside the recording: an added hypnogram can cover the whole day around an excerpt. */
 function stageFact(h: Hypnogram, duration: number) {
-  const inside = h.epochs.filter((e) => e.onset < duration && e.onset + e.duration > 0).length;
-  const outside = h.epochs.length - inside;
+  const scored = h.epochs.filter((e) => e.stage !== '?');
+  const inside = scored.filter((e) => e.onset < duration && e.onset + e.duration > 0).length;
+  const outside = scored.length - inside;
   return `${inside} scored epochs${outside ? ` (${outside} more outside the recording)` : ''}, ${SCHEME[h.scheme]}`;
 }
 

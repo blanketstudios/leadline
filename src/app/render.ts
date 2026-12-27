@@ -434,9 +434,14 @@ export function spectrogramImage(tile: SpectrogramTile, P: Palette): { canvas: H
   for (let t = 0; t < tile.ntime; t++) {
     for (let r = 0; r < rows; r++) {
       const [a, b] = ranges[r];
+      if (a === b) {
+        val[t * rows + r] = tile.db[t * tile.nfreq + a];
+        continue;
+      }
+      // Average power before taking the logarithm, just as for the time columns.
       let sum = 0;
-      for (let f = a; f <= b; f++) sum += tile.db[t * tile.nfreq + f];
-      val[t * rows + r] = sum / (b - a + 1);
+      for (let f = a; f <= b; f++) sum += 10 ** (tile.db[t * tile.nfreq + f] / 10);
+      val[t * rows + r] = 10 * Math.log10(sum / (b - a + 1));
     }
   }
   for (let r = 0; r < rows; r++) {

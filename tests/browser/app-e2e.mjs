@@ -199,8 +199,8 @@ try {
     const dt = dts.find((d) => d.textContent === 'Sleep stages');
     return dt ? dt.nextElementSibling.textContent : '';
   });
-  const sf = /^(\d+) scored epochs(?: \((\d+) more outside the recording\))?, R&K stages$/.exec(stageFact);
-  check('sleep facts count the epochs inside the excerpt', !!sf && Number(sf[1]) + Number(sf[2] ?? 0) === 154 && Number(sf[2] ?? 0) > 0, stageFact);
+  // The sample has 154 marks. The one outside the recording is explicitly unscored (Sleep stage ?).
+  check('sleep facts count scored epochs only', stageFact === '153 scored epochs, R&K stages', stageFact);
   await page.screenshot({ path: join(out, 'desktop-sleep-file-tab.png') });
   await page.click('#tab-ann');
 
