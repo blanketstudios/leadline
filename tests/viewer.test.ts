@@ -232,3 +232,15 @@ it('keeps an active voltage channel visible beside a flat one', async () => {
   expect(scales[0]).toBeLessThan(0.001);
   expect(scales[1]).toBe(scales[0]);
 });
+
+it('distinguishes successive low gain settings down to the minimum', async () => {
+  const v = await viewer();
+  v.select('gain.edf');
+  await v.whenIdle();
+  const output = v.get('gain-out') as unknown as { textContent: string };
+  for (let i = 1; i <= 7; i++) {
+    v.get('gain-down').dispatchEvent(new Event('click'));
+    const gain = Math.max(1 / 16, (2 / 3) ** i);
+    expect(parseFloat(output.textContent)).toBeCloseTo(gain, 2);
+  }
+});

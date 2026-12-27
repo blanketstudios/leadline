@@ -633,7 +633,7 @@ function draw() {
   const view = displayedView(S);
   $('clock').textContent = clockAt(view.start);
   $('clock').title = `${hms(view.start)} after the recording start`;
-  $('gain-out').textContent = `${S.gain >= 10 ? S.gain.toFixed(0) : S.gain.toFixed(1)}x`;
+  $('gain-out').textContent = `${S.gain.toFixed(S.gain >= 10 ? 0 : S.gain >= 1 ? 1 : 2)}x`;
   depthCanvas.setAttribute('aria-valuemax', String(Math.round(lastStart())));
   depthCanvas.setAttribute('aria-valuenow', String(Math.round(S.start)));
   depthCanvas.setAttribute('aria-valuetext', clockAt(S.start));
