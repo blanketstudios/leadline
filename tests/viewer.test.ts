@@ -15,6 +15,7 @@ class Control extends EventTarget {
   click = vi.fn();
   dataset = {};
   value = '';
+  textContent = '';
   files: File[] = [];
   clientWidth = 600;
   clientHeight = 100;
@@ -111,7 +112,7 @@ it.each([null, 'previous.edf'])('names a damaged recording chosen with a larger 
   const input = v.get('file-input');
   input.files = [new File([new Uint8Array(120)], 'broken.edf'), new File([scores.slice()], 'scores.edf')];
   input.dispatchEvent(new Event('change'));
-  const message = () => (v.get(open ? 'busy' : 'start-error') as unknown as { textContent: string }).textContent;
+  const message = () => v.get(open ? 'busy' : 'start-error').textContent;
   await vi.waitFor(() => expect(message()).toMatch(/\S.*edf/));
   expect(message()).toMatch(/^broken\.edf could not be opened\./);
   expect(message()).not.toContain('only annotations');
@@ -191,7 +192,7 @@ it('names the scoring file when a stray text file is also selected without a rec
   const input = v.get('file-input');
   input.files = [new File([scores.slice()], 'scores.edf'), new File(['notes'], 'notes.txt')];
   input.dispatchEvent(new Event('change'));
-  const error = v.get('start-error') as unknown as { textContent: string };
+  const error = v.get('start-error');
   await vi.waitFor(() => expect(error.textContent).toContain('only annotations'));
   expect(error.textContent).toMatch(/^scores\.edf /);
 });
@@ -211,7 +212,7 @@ it.each(['truncated', 'missing time stamp'])('keeps good scores alongside an ann
   await v.whenIdle();
   expect(v.current()).toBe('night.edf');
   expect(await v.eeg.annotations()).toMatchObject([{ source: 'scores.edf', text: 'Sleep stage W' }]);
-  expect((v.get('busy') as unknown as { textContent: string }).textContent).toContain('Not added: second.edf');
+  expect(v.get('busy').textContent).toContain('Not added: second.edf');
 });
 
 it('keeps an active voltage channel visible beside a flat one', async () => {
@@ -237,10 +238,25 @@ it('distinguishes successive low gain settings down to the minimum', async () =>
   const v = await viewer();
   v.select('gain.edf');
   await v.whenIdle();
-  const output = v.get('gain-out') as unknown as { textContent: string };
+  const output = v.get('gain-out');
   for (let i = 1; i <= 7; i++) {
     v.get('gain-down').dispatchEvent(new Event('click'));
     const gain = Math.max(1 / 16, (2 / 3) ** i);
     expect(parseFloat(output.textContent)).toBeCloseTo(gain, 2);
   }
+});
+
+it('counts only scored sleep epochs in the file facts', async () => {
+  const v = await viewer();
+  const input = v.get('file-input');
+  const stages = ['W', '?', 'N2'].map((stage, i) => `+${i * 30}\x14\x14\0+${i * 30}\x1530\x14Sleep stage ${stage}\x14\0`);
+  const data = synthBytes({
+    reserved: 'EDF+C', records: 3, recordDuration: 30,
+    signals: [{ label: 'Temp', spr: 30 }, annotationSignal(stages)],
+  });
+  input.files = [new File([data.slice()], 'night.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  const facts = v.get('facts').options.map((c) => c.textContent);
+  expect(facts[facts.indexOf('Sleep stages') + 1]).toBe('2 scored epochs, AASM stages');
 });

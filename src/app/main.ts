@@ -783,8 +783,9 @@ function renderFacts() {
 const SCHEME: Record<Hypnogram['scheme'], string> = { rk: 'R&K stages', aasm: 'AASM stages', mixed: 'R&K and AASM stages', none: 'unrecognised stages' };
 /** Counts only the epochs inside the recording: an added hypnogram can cover the whole day around an excerpt. */
 function stageFact(h: Hypnogram, duration: number) {
-  const inside = h.epochs.filter((e) => e.onset < duration && e.onset + e.duration > 0).length;
-  const outside = h.epochs.length - inside;
+  const scored = h.epochs.filter((e) => e.stage !== '?');
+  const inside = scored.filter((e) => e.onset < duration && e.onset + e.duration > 0).length;
+  const outside = scored.length - inside;
   return `${inside} scored epochs${outside ? ` (${outside} more outside the recording)` : ''}, ${SCHEME[h.scheme]}`;
 }
 
