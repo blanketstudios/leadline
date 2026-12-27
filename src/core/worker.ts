@@ -27,12 +27,10 @@ scope.onmessage = async (ev: MessageEvent<Request>) => {
   const reply = (r: Response, transfer: Transferable[] = []) => scope.postMessage(r, transfer);
   try {
     if (req.type === 'open') {
-      const next = await Engine.open(req.file, req.name, { allowTruncated: req.allowTruncated, onProgress: (p) => reply({ id: req.id, progress: p }) });
-      if (req.requireSignals && next.info().signals.length === 0) {
-        // Keep the current recording; the page can add this file's annotations to it instead.
-        throw Object.assign(new Error(`${req.name} holds only annotations (for example a hypnogram), no signals.`), { name: 'EdfError', code: 'ANNOTATIONS_ONLY' });
-      }
-      engine = next;
+      engine = await Engine.open(req.file, req.name, {
+        allowTruncated: req.allowTruncated, requireSignals: req.requireSignals,
+        onProgress: (p) => reply({ id: req.id, progress: p }),
+      });
       reply({ id: req.id, ok: true, value: engine.info() });
     } else if (req.type === 'close') {
       engine = null;

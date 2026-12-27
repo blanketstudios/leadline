@@ -108,6 +108,7 @@ onset is within half a sample of the fastest signal (at least 1e-7 s) of the pre
 | `BAD_FIELD` | a number field is not a number (decimal comma, letters), date or time not parseable or out of range, record count below -1 |
 | `HEADER_SIZE_MISMATCH` | header bytes field differs from 256 * (ns + 1) |
 | `NO_SIGNALS` | ns below 1 or a data record with no samples. `Engine.open` also returns this error if the file has no complete data records or contains neither signals nor annotations. |
+| `ANNOTATIONS_ONLY` | With `requireSignals` set, the header has only annotation signals. The viewer checks the annotation data separately when adding it to a recording. |
 | `BAD_SIGNAL` | digital max not above digital min, physical min equal to physical max, an ordinary signal with no samples per record |
 | `BAD_RECORD_DURATION` | duration 0 or negative while the file has ordinary signals (0 is allowed for annotation-only files, EDF+ 2.1.2) |
 | `TRUNCATED` | fewer complete records than the header promises (open with `allowTruncated` to read the complete ones) |

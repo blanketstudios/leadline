@@ -8,7 +8,7 @@ import { applyChain, DEFAULT_FILTERS, designChain, settleSamples, type FilterSet
 import { spectrogram as stft } from './dsp/spectrogram';
 import { cachedSource } from './edf/cached';
 import { EdfError } from './edf/errors';
-import type { SignalHeader, Variant } from './edf/header';
+import type { ParseOptions, SignalHeader, Variant } from './edf/header';
 import { EdfRecording, GRID_TOLERANCE, type Segment } from './edf/recording';
 import { blobSource, type ByteSource } from './edf/source';
 import type { Annotation } from './edf/tal';
@@ -137,8 +137,7 @@ export interface AnnotationItem extends Annotation {
   source: string;
 }
 
-export interface OpenOptions {
-  allowTruncated?: boolean;
+export interface OpenOptions extends ParseOptions {
   onProgress?: (fraction: number) => void;
 }
 
@@ -167,7 +166,7 @@ export class Engine {
 
   static async open(file: Blob | ByteSource, name = file instanceof Blob && 'name' in file ? String((file as File).name) : 'recording', options: OpenOptions = {}): Promise<Engine> {
     const raw = file instanceof Blob ? blobSource(file) : file;
-    const rec = await EdfRecording.open(cachedSource(raw), { allowTruncated: options.allowTruncated, onProgress: options.onProgress });
+    const rec = await EdfRecording.open(cachedSource(raw), options);
     if (rec.header.recordCount === 0) {
       throw new EdfError('NO_SIGNALS', 'The file contains no complete data records.');
     }

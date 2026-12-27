@@ -60,11 +60,7 @@ async function viewer() {
   let engine: Engine;
   Object.assign(api.eeg, {
     open: async (file, options) => {
-      const next = await Engine.open(file, undefined, options);
-      if (options?.requireSignals && !next.info().signals.length) {
-        throw Object.assign(new Error('Only annotations'), { code: 'ANNOTATIONS_ONLY' });
-      }
-      engine = next;
+      engine = await Engine.open(file, undefined, options);
       return engine.info();
     },
     addAnnotationFile: (file, name) => engine.addAnnotationFile(file, name),
@@ -198,4 +194,22 @@ it('names the scoring file when a stray text file is also selected without a rec
   const error = v.get('start-error') as unknown as { textContent: string };
   await vi.waitFor(() => expect(error.textContent).toContain('only annotations'));
   expect(error.textContent).toMatch(/^scores\.edf /);
+});
+
+it.each(['truncated', 'missing time stamp'])('keeps good scores alongside an annotation file with %s data', async (damage) => {
+  const v = await viewer();
+  v.select('night.edf');
+  await v.whenIdle();
+  const scores = synthBytes({ reserved: 'EDF+C', records: 1, signals: [annotationSignal(['+0\x14\x14Sleep stage W\x14\0'])] });
+  const bad = synthBytes({
+    reserved: 'EDF+D', recordCount: damage === 'truncated' ? 2 : 1, records: 1,
+    signals: [annotationSignal(['+0\x14bad\x14\0'])],
+  });
+  const input = v.get('file-input');
+  input.files = [new File([scores.slice()], 'scores.edf'), new File([bad.slice()], 'second.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  expect(v.current()).toBe('night.edf');
+  expect(await v.eeg.annotations()).toMatchObject([{ source: 'scores.edf', text: 'Sleep stage W' }]);
+  expect((v.get('busy') as unknown as { textContent: string }).textContent).toContain('Not added: second.edf');
 });

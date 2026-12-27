@@ -84,6 +84,8 @@ export interface EdfHeader {
 }
 
 export interface ParseOptions {
+  /** While choosing a recording, leave annotation data for the separate import step. */
+  requireSignals?: boolean;
   /** Read only the complete records of a file that is shorter than its header claims, instead of failing. */
   allowTruncated?: boolean;
 }
@@ -276,6 +278,10 @@ export async function parseHeader(source: ByteSource, options: ParseOptions = {}
   if (recordDuration < 0) throw new EdfError('BAD_RECORD_DURATION', 'The data record duration is negative.');
   if (isPlus && !signals.some((s) => s.isAnnotation)) {
     throw new EdfError('NO_TIMEKEEPING', `An ${variant} file must contain an "${annotationLabel}" signal.`);
+  }
+
+  if (options.requireSignals && !hasOrdinary) {
+    throw new EdfError('ANNOTATIONS_ONLY', 'The file holds only annotations (for example a hypnogram), no signals.');
   }
 
   const available = Math.floor((source.size - headerBytes) / recordBytes);

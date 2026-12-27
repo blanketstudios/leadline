@@ -5,6 +5,7 @@ export type EdfErrorCode =
   | 'BAD_FIELD'
   | 'HEADER_SIZE_MISMATCH'
   | 'NO_SIGNALS'
+  | 'ANNOTATIONS_ONLY'
   | 'BAD_SIGNAL'
   | 'TRUNCATED'
   | 'BAD_RECORD_DURATION'
