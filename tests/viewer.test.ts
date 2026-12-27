@@ -55,7 +55,7 @@ async function viewer() {
   await import('../src/app/main');
   const api = (window as unknown as { __leadline: {
     eeg: EngineClient; whenIdle(): Promise<void>; openSample(key: string): Promise<void>;
-    state: { info: RecordingInfo; spec: SpectrogramTile | null; specImage: HTMLCanvasElement | null; start: number };
+    state: { scales: number[]; info: RecordingInfo; spec: SpectrogramTile | null; specImage: HTMLCanvasElement | null; start: number };
   } }).__leadline;
   let engine: Engine;
   Object.assign(api.eeg, {
@@ -212,4 +212,23 @@ it.each(['truncated', 'missing time stamp'])('keeps good scores alongside an ann
   expect(v.current()).toBe('night.edf');
   expect(await v.eeg.annotations()).toMatchObject([{ source: 'scores.edf', text: 'Sleep stage W' }]);
   expect((v.get('busy') as unknown as { textContent: string }).textContent).toContain('Not added: second.edf');
+});
+
+it('keeps an active voltage channel visible beside a flat one', async () => {
+  const v = await viewer();
+  const input = v.get('file-input');
+  const row = { unit: 'V', spr: 100, pmin: -0.03125, pmax: 0.03125, dmin: -16384, dmax: 16384 };
+  const active = Array.from({ length: 100 }, (_, i) => [16, 0, -16, 0][i % 4]);
+  const data = synthBytes({ records: 1, signals: [
+    { ...row, label: 'C3', records: [active] },
+    { ...row, label: 'C4', records: [Array(100).fill(0)] },
+  ] });
+  input.files = [new File([data.slice()], 'two.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  // 16 counts times 0.0625 V / 32768 is about 30.5 microvolts, well below a millivolt.
+  const { scales } = v.state;
+  expect(scales[0]).toBeGreaterThan(0.00001);
+  expect(scales[0]).toBeLessThan(0.001);
+  expect(scales[1]).toBe(scales[0]);
 });

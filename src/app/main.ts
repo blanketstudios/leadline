@@ -405,7 +405,7 @@ function robust(c: WindowResult['channels'][number]) {
   } else {
     for (const v of c.data) if (!Number.isNaN(v)) mids.push(v);
   }
-  if (mids.length === 0) return { median: 0, spread: 1, peak: 1 };
+  if (mids.length === 0) return { median: 0, spread: 0, peak: 1 };
   mids.sort((a, b) => a - b);
   const median = mids[Math.floor(mids.length / 2)];
   if (c.mode === 'minmax') {
@@ -418,9 +418,9 @@ function robust(c: WindowResult['channels'][number]) {
     for (const v of mids) amps.push(Math.abs(v - median));
   }
   amps.sort((a, b) => a - b);
-  const peak = amps[amps.length - 1] || 1;
+  const peak = amps[amps.length - 1];
   const spread = amps[Math.floor(amps.length * 0.98)] || peak;
-  return { median, spread, peak };
+  return { median, spread, peak: peak || 1 };
 }
 
 function nice(v: number) {
@@ -439,12 +439,13 @@ function autoscale(win: WindowResult) {
     const r = robust(c);
     S.offsets[i] = r.median;
     S.tight[i] = !isEegLike(c);
-    S.scales[i] = S.tight[i] ? r.peak * 1.1 : nice(r.spread);
+    S.scales[i] = S.tight[i] ? r.peak * 1.1 : r.spread;
     if (!S.tight[i]) byUnit.set(c.unit, [...(byUnit.get(c.unit) ?? []), i]);
   });
   for (const ids of byUnit.values()) {
-    const s = ids.map((i) => S.scales[i]).sort((a, b) => a - b);
-    const shared = s[Math.floor(s.length / 2)];
+    // A flat or missing row has no amplitude to contribute to the shared scale.
+    const s = ids.map((i) => S.scales[i]).filter((v) => v > 0).sort((a, b) => a - b);
+    const shared = s.length ? nice(s[Math.floor(s.length / 2)]) : 1;
     for (const i of ids) S.scales[i] = shared;
   }
   S.rescale = false;
