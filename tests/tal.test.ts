@@ -48,6 +48,14 @@ describe('parseTals on raw bytes', () => {
     expect(r.problems.some((p) => /closing 0x00/.test(p) || /0x14 separator/.test(p))).toBe(true);
   });
 
+  it('skips onsets and durations that overflow to Infinity', () => {
+    const huge = '9'.repeat(400);
+    const r = parseTals(TAL(`+${huge}\x14bad onset\x14\x00+1\x15${huge}\x14bad duration\x14\x00+2\x14good\x14\x00`), true);
+    expect(r.annotations.map((a) => a.text)).toEqual(['good']);
+    expect(r.problems.some((p) => /onset is not finite/.test(p))).toBe(true);
+    expect(r.problems.some((p) => /duration is not finite/.test(p))).toBe(true);
+  });
+
   it('the first empty TAL of the first signal is the record time-keeping stamp', () => {
     const r = parseTals(TAL('+7\x14\x14text\x14\x00'), true);
     expect(r.recordOnset).toBe(7);

@@ -62,6 +62,11 @@ export function parseTals(bytes: Uint8Array, firstSignal: boolean): TalResult {
       continue;
     }
     const onset = Number(onsetText);
+    if (!Number.isFinite(onset)) {
+      problems.push(`A TAL onset is not finite: "${onsetText}".`);
+      talIndex++;
+      continue;
+    }
     // About 31.7 years: past that the annotation cannot be from a real
     // recording and the clock cannot represent it.
     if (Math.abs(onset) > 1e9) problems.push(`A TAL onset is far outside any plausible recording: "${onsetText}".`);
@@ -71,6 +76,11 @@ export function parseTals(bytes: Uint8Array, firstSignal: boolean): TalResult {
         problems.push(`A TAL duration is malformed: "${durationText}".`);
       } else {
         duration = Number(durationText);
+        if (!Number.isFinite(duration)) {
+          problems.push(`A TAL duration is not finite: "${durationText}".`);
+          talIndex++;
+          continue;
+        }
       }
     }
     // Annotation texts between the separators.
