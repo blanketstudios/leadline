@@ -75,6 +75,30 @@ describe('readTime', () => {
     for (let k = 12; k < 16; k++) expect(r.data[k]).toBeCloseTo(bitValue * (0.5 + (k - 12 + 5)), 5);
   });
 
+  it.each([
+    { format: 'EDF', reserved: 'EDF+D', bdf: false },
+    { format: 'BDF', reserved: 'BDF+D', bdf: true },
+  ] as const)('includes a record whose rounded first sample is inside the end in $format', async ({ format, reserved, bdf }) => {
+    const tals = ['+0\x14\x14\x00', '+1.02\x14\x14\x00'];
+    const rec = await EdfRecording.open(synthSource({
+      format,
+      reserved,
+      signals: [
+        eegSignal(1, [[10], [20]]),
+        eegSignal(100, [Array(100).fill(0), Array(100).fill(0)]),
+        annotationSignal(tals, bdf),
+      ],
+      recordCount: 2,
+      records: 2,
+    }));
+    const [first, second] = await Promise.all([rec.readPhysical(0, 0, 1), rec.readPhysical(0, 1, 1)]);
+    const [r] = await rec.readTime([0], 0, 1.01);
+    expect(r.data).toHaveLength(2);
+    expect(r.data[0]).toBeCloseTo(first[0], 8);
+    expect(r.data[1]).toBeCloseTo(second[0], 8);
+    expect(r.breaks).toEqual([1]);
+  });
+
   it('aligned reads keep the sample grid of the recording, not of the request', async () => {
     const rec = await EdfRecording.open(
       synthSource({
