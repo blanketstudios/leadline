@@ -156,6 +156,7 @@ async function readFiles(files: File[], allowTruncated: boolean) {
       throw failed.error;
     }
     if (!info) {
+      candidate = sorted[0];
       if (!S.info) throw new Error('It holds only annotations (for example a hypnogram). Open it together with its recording by selecting both files.');
       // A recording is open: add these annotations to it.
       const message = await addAnnotations(eeg, sorted, fileNotes);

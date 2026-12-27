@@ -188,3 +188,14 @@ it.each(['traces-wrap', 'depth'])('ends a cancelled drag on %s before the next p
   await v.whenIdle();
   expect(v.state.start).toBe(start);
 });
+
+it('names the scoring file when a stray text file is also selected without a recording', async () => {
+  const v = await viewer();
+  const scores = synthBytes({ reserved: 'EDF+C', records: 1, signals: [annotationSignal(['+0\x14\x14note\x14\0'])] });
+  const input = v.get('file-input');
+  input.files = [new File([scores.slice()], 'scores.edf'), new File(['notes'], 'notes.txt')];
+  input.dispatchEvent(new Event('change'));
+  const error = v.get('start-error') as unknown as { textContent: string };
+  await vi.waitFor(() => expect(error.textContent).toContain('only annotations'));
+  expect(error.textContent).toMatch(/^scores\.edf /);
+});
