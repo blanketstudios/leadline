@@ -150,6 +150,10 @@ export const DOUBLE_BANANA: [string, string, string][] = [
   ['FZ', 'CZ', 'Midline'], ['CZ', 'PZ', 'Midline'],
 ];
 
+function montageUnitKey(unit: string): string {
+  return unit === 'µV' || unit === 'μV' ? 'uV' : unit;
+}
+
 export function buildMontages(signals: SignalHeader[]): Montage[] {
   const ordinary = signals.filter((s) => !s.isAnnotation);
   const referential: Montage = {
@@ -182,7 +186,7 @@ export function buildMontages(signals: SignalHeader[]): Montage[] {
   for (const [a, b, group] of DOUBLE_BANANA) {
     const pa = byElectrode.get(a);
     const pb = byElectrode.get(b);
-    if (!pa || !pb || pa.s.sampleRate !== pb.s.sampleRate || pa.s.unit !== pb.s.unit) continue;
+    if (!pa || !pb || pa.s.sampleRate !== pb.s.sampleRate || montageUnitKey(pa.s.unit) !== montageUnitKey(pb.s.unit)) continue;
     if (pa.reference !== pb.reference) {
       crossed++;
       continue;
@@ -206,7 +210,7 @@ export function buildMontages(signals: SignalHeader[]): Montage[] {
   const groups = new Map<string, { s: SignalHeader; spelling: string; reference: string }[]>();
   for (const [e, v] of byElectrode) {
     if (EAR.test(e)) continue; // ear and mastoid references stay out
-    const k = `${v.s.sampleRate}|${v.s.unit}|${v.reference}`;
+    const k = `${v.s.sampleRate}|${montageUnitKey(v.s.unit)}|${v.reference}`;
     groups.set(k, [...(groups.get(k) ?? []), v]);
   }
   const best = [...groups.values()].sort((a, b) => b.length - a.length)[0] ?? [];
