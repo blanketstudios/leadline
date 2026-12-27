@@ -158,6 +158,39 @@ describe('buildMontages', () => {
     expect(bip.derivations.map((d) => d.label)).toEqual(['F3-C3', 'C3-P3', 'P3-O1']);
   });
 
+  it.each([['uV', 'µV'], ['µV', 'μV'], ['μV', 'uV']])('pairs %s with %s and keeps the active unit', (unit, other) => {
+    const [, bip] = buildMontages([sig(0, 'Fp1', { unit }), sig(1, 'F7', { unit: other })]);
+    expect(bip.derivations).toMatchObject([{ label: 'Fp1-F7', plus: 0, minus: 1, unit }]);
+  });
+
+  it('averages all three microvolt spellings and keeps the recorded units', () => {
+    const units = ['uV', 'µV', 'μV'];
+    const [ref, , avg] = buildMontages(['Fp1', 'Cz', 'Pz'].map((label, i) => sig(i, label, { unit: units[i] })));
+    expect(ref.derivations.map((d) => d.unit)).toEqual(units);
+    expect(avg.averageOf).toEqual([0, 1, 2]);
+    expect(avg.derivations.map((d) => d.label)).toEqual(['Fp1-Avg', 'Cz-Avg', 'Pz-Avg']);
+    expect(avg.derivations.map((d) => d.unit)).toEqual(units);
+  });
+
+  it.each([['uV', 'V'], ['uV', 'mV'], ['mV', 'V'], ['uV', 'UV'], ['uV', 'xV'], ['uV', 'uV ']])('keeps %s separate from %s', (unit, other) => {
+    const [, bip, avg] = buildMontages([sig(0, 'Fp1', { unit }), sig(1, 'F7', { unit: other }), sig(2, 'Cz', { unit })]);
+    expect(bip.derivations).toEqual([]);
+    expect(avg.averageOf).toEqual([]);
+  });
+
+  it('still matches identical unknown units', () => {
+    const [, bip, avg] = buildMontages(['Fp1', 'F7', 'Cz'].map((label, i) => sig(i, label, { unit: 'xV' })));
+    expect(bip.derivations.map((d) => d.unit)).toEqual(['xV']);
+    expect(avg.averageOf).toEqual([0, 1, 2]);
+  });
+
+  it('keeps different rates and references out of a microvolt average', () => {
+    const [, , avg] = buildMontages([
+      sig(0, 'Fp1'), sig(1, 'F7'), sig(2, 'Cz-A2', { unit: 'µV' }), sig(3, 'Pz', { unit: 'μV', sampleRate: 100 }),
+    ]);
+    expect(avg.averageOf).toEqual([]);
+  });
+
   it('rate or unit mismatches drop the pair silently', () => {
     const [ , bip] = buildMontages([sig(0, 'FP1-REF'), sig(1, 'F7-REF', { sampleRate: 100 }), sig(2, 'FP2-REF'), sig(3, 'F8-REF', { unit: 'mV' })]);
     expect(bip.derivations).toEqual([]);
