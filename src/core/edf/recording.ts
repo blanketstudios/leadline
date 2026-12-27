@@ -189,11 +189,10 @@ export class EdfRecording {
     if (h.recordCount === 0 || t1 <= t0 || dur <= 0) return empty();
     const first = this.recordAt(t0);
     const anchor = this.recordOnsets[this.recordAt(gridAt)];
-    let last = this.recordAt(t1);
-    // A record that starts at or after t1 is not needed, unless it starts within the contiguity tolerance of t1:
-    // with a rounded duration field the grid's last sample can fall a hair before that record's onset.
+    // The first record after t1 can round onto a sample inside the requested interval. Read it and let the
+    // per-sample bounds below decide whether it contributes; records further away cannot round back into range.
+    const last = Math.min(h.recordCount - 1, this.recordAt(t1) + 1);
     const eps = contiguityTolerance(h);
-    if (this.recordOnsets[last] >= t1 + eps && last > first) last--;
     const bytes = await this.readRecords(first, last - first + 1);
     return signals.map((i) => {
       const s = h.signals[i];
