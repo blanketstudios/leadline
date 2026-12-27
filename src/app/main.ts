@@ -442,9 +442,12 @@ function autoscale(win: WindowResult) {
     S.scales[i] = S.tight[i] ? r.peak * 1.1 : r.spread;
     if (!S.tight[i]) byUnit.set(c.unit, [...(byUnit.get(c.unit) ?? []), i]);
   });
-  for (const ids of byUnit.values()) {
-    // A flat or missing row has no amplitude to contribute to the shared scale.
-    const s = ids.map((i) => S.scales[i]).filter((v) => v > 0).sort((a, b) => a - b);
+  for (const [unit, ids] of byUnit) {
+    // A flat or missing row has no amplitude to contribute to the shared scale. A filter leaves rounding
+    // noise of a flat row that is not zero, far below one step of the recorder.
+    const ranges = (S.info?.signals ?? []).filter((c) => c.unit === unit).map((c) => Math.abs(c.physicalMax - c.physicalMin));
+    const floor = Math.max(0, ...ranges) * 1e-9;
+    const s = ids.map((i) => S.scales[i]).filter((v) => v > floor).sort((a, b) => a - b);
     const shared = s.length ? nice(s[Math.floor(s.length / 2)]) : 1;
     for (const i of ids) S.scales[i] = shared;
   }

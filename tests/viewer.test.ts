@@ -234,6 +234,27 @@ it('keeps an active voltage channel visible beside a flat one', async () => {
   expect(scales[1]).toBe(scales[0]);
 });
 
+it.each([0, 100, 32767])('keeps an active channel visible beside two flat ones at digital %i', async (level) => {
+  const v = await viewer();
+  const input = v.get('file-input');
+  // The usual calibration, where digital 0 is a small voltage and the high-pass filter leaves rounding noise.
+  const row = { unit: 'uV', spr: 100, pmin: -500, pmax: 500, dmin: -32768, dmax: 32767 };
+  const active = (r: number) => Array.from({ length: 100 }, (_, i) => Math.round(1900 * Math.sin((2 * Math.PI * 10 * (r * 100 + i)) / 100)));
+  const flat = Array.from({ length: 30 }, () => Array(100).fill(level));
+  const data = synthBytes({ records: 30, signals: [
+    { ...row, label: 'C3', records: flat.map((_, r) => active(r)) },
+    { ...row, label: 'C4', records: flat },
+    { ...row, label: 'Cz', records: flat },
+  ] });
+  input.files = [new File([data.slice()], 'three.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  const { scales } = v.state;
+  expect(scales[0]).toBeGreaterThan(10);
+  expect(scales[0]).toBeLessThan(100);
+  expect(scales).toEqual([scales[0], scales[0], scales[0]]);
+});
+
 it('distinguishes successive low gain settings down to the minimum', async () => {
   const v = await viewer();
   v.select('gain.edf');
@@ -250,6 +271,8 @@ it('counts only scored sleep epochs in the file facts', async () => {
   const v = await viewer();
   const input = v.get('file-input');
   const stages = ['W', '?', 'N2'].map((stage, i) => `+${i * 30}\x14\x14\0+${i * 30}\x1530\x14Sleep stage ${stage}\x14\0`);
+  // One more behind the end of the recording.
+  stages[2] += '+90\x1530\x14Sleep stage N3\x14\0';
   const data = synthBytes({
     reserved: 'EDF+C', records: 3, recordDuration: 30,
     signals: [{ label: 'Temp', spr: 30 }, annotationSignal(stages)],
@@ -258,5 +281,5 @@ it('counts only scored sleep epochs in the file facts', async () => {
   input.dispatchEvent(new Event('change'));
   await v.whenIdle();
   const facts = v.get('facts').options.map((c) => c.textContent);
-  expect(facts[facts.indexOf('Sleep stages') + 1]).toBe('2 scored epochs, AASM stages');
+  expect(facts[facts.indexOf('Sleep stages') + 1]).toBe('2 scored epochs (1 more outside the recording), AASM stages');
 });
