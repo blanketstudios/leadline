@@ -43,6 +43,7 @@ export function parseTals(bytes: Uint8Array, firstSignal: boolean): TalResult {
     while (end < n && bytes[end] !== 0) end++;
     if (end >= n) {
       problems.push('A TAL runs to the end of its data record without the closing 0x00 byte.');
+      break;
     }
     const tal = bytes.subarray(p, end);
     p = end + 1;
@@ -71,16 +72,17 @@ export function parseTals(bytes: Uint8Array, firstSignal: boolean): TalResult {
     // recording and the clock cannot represent it.
     if (Math.abs(onset) > 1e9) problems.push(`A TAL onset is far outside any plausible recording: "${onsetText}".`);
     let duration: number | null = null;
-    if (durationText !== null && durationText.length > 0) {
+    if (durationText !== null) {
       if (!DURATION.test(durationText)) {
         problems.push(`A TAL duration is malformed: "${durationText}".`);
-      } else {
-        duration = Number(durationText);
-        if (!Number.isFinite(duration)) {
-          problems.push(`A TAL duration is not finite: "${durationText}".`);
-          talIndex++;
-          continue;
-        }
+        talIndex++;
+        continue;
+      }
+      duration = Number(durationText);
+      if (!Number.isFinite(duration)) {
+        problems.push(`A TAL duration is not finite: "${durationText}".`);
+        talIndex++;
+        continue;
       }
     }
     // Annotation texts between the separators.

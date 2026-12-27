@@ -48,6 +48,19 @@ describe('parseTals on raw bytes', () => {
     expect(r.problems.some((p) => /closing 0x00/.test(p) || /0x14 separator/.test(p))).toBe(true);
   });
 
+  it('skips bad and empty durations and keeps later TALs', () => {
+    const r = parseTals(TAL('+0\x14\x14\x00+1\x15bad\x14broken\x14\x00+2\x15\x14empty\x14\x00+3\x14good\x14\x00'), true);
+    expect(r.annotations.map((a) => a.text)).toEqual(['good']);
+    expect(r.problems.filter((p) => /duration is malformed/.test(p))).toHaveLength(2);
+  });
+
+  it('does not parse a TAL without its closing NUL', () => {
+    const r = parseTals(TAL('+2\x14no end\x14'), true);
+    expect(r.annotations).toEqual([]);
+    expect(r.recordOnset).toBeNull();
+    expect(r.problems.some((p) => /closing 0x00/.test(p))).toBe(true);
+  });
+
   it('skips onsets and durations that overflow to Infinity', () => {
     const huge = '9'.repeat(400);
     const r = parseTals(TAL(`+${huge}\x14bad onset\x14\x00+1\x15${huge}\x14bad duration\x14\x00+2\x14good\x14\x00`), true);
@@ -86,6 +99,13 @@ describe('TALs inside a recording', () => {
   it('a record starting before the previous one ends fails closed', async () => {
     const p = openPlus(['+0\x14\x14\x00', '+0.5\x14\x14\x00']); // record 2 begins at 0.5 < 1 s
     await expect(p).rejects.toMatchObject({ code: 'BAD_TAL' });
+  });
+
+  it('does not use an unterminated stamp as record time in a discontinuous file', async () => {
+    const stamp = '+0\x14\x14';
+    const sig = { ...annotationSignal([stamp]), spr: 2 };
+    const src = synthSource({ reserved: 'EDF+D', signals: [eegSignal(4), sig], recordCount: 1 });
+    await expect(EdfRecording.open(src)).rejects.toMatchObject({ code: 'NO_TIMEKEEPING' });
   });
 
   it('deduplicates repeated TAL problems into the warnings', async () => {
