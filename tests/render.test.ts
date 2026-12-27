@@ -1,6 +1,6 @@
 // What the trace view strokes, recorded by a stand-in for the canvas context.
 import { expect, it, vi } from 'vitest';
-import { drawDepth, drawTraces, specAxis, type Palette, type TraceScene } from '../src/app/render';
+import { drawDepth, drawTraces, specAxis, spectrogramImage, type Palette, type TraceScene } from '../src/app/render';
 import { Engine } from '../src/core/engine';
 import { annotationSignal, eegSignal, synthSource } from './synth';
 import { buildHypnogram } from '../src/core/hypnogram';
@@ -93,4 +93,29 @@ it('does not join slow samples across a recording gap that rounds to zero sample
   const strokes = traceStrokes({ ...view, channels, scales: [10], offsets: [95], gain: 1, grid: 0, annotations: [], cursorX: null, startMs: 0 });
   // First sample is isolated in this window. The last two are neighbours.
   expect(strokes).toEqual([[0, 30, 1, 30], [350, 18, 700, 16]]);
+});
+
+it('shows the combined power of neighbouring frequency bins on the log axis', () => {
+  // At 64 Hz with a 256-point FFT the top row spans bins 126 to 128.
+  // Their powers of 0.01, 1 and 100 average to 33.67, above the next column's 4.
+  const nfreq = 129;
+  const db = new Float32Array(3 * nfreq);
+  db.set([-20, 0, 20], 2 * nfreq - 3);
+  db.fill(10 * Math.log10(4), 2 * nfreq);
+  const tile = {
+    label: 'C3', unit: 'uV', sampleRate: 64, ntime: 3, nfreq, db,
+    freqs: Float64Array.from({ length: nfreq }, (_, i) => i / 4), times: Float64Array.of(2, 4, 6),
+  };
+  const putImageData = vi.fn();
+  const ctx = { createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(4 * w * h) }), putImageData };
+  vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
+  try {
+    const palette = { water: '#ffffff', depth: ['#dddddd', '#bbbbbb', '#999999', '#777777', '#555555', '#333333'] };
+    spectrogramImage(tile, palette as Palette);
+    const pixels = putImageData.mock.calls[0][0].data;
+    // Greater power is darker. Compare the red components of the top row.
+    expect(pixels[4]).toBeLessThan(pixels[8]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
