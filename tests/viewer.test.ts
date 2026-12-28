@@ -57,7 +57,7 @@ async function viewer() {
   const api = (window as unknown as { __leadline: {
     eeg: EngineClient; whenIdle(): Promise<void>; openSample(key: string): Promise<void>;
     goTo(t: number): void;
-    state: { scales: number[]; info: RecordingInfo; spec: SpectrogramTile | null; specImage: HTMLCanvasElement | null; start: number };
+    state: { scales: number[]; info: RecordingInfo; spec: SpectrogramTile | null; specImage: HTMLCanvasElement | null; start: number; channels: { label: string }[] };
   } }).__leadline;
   let engine: Engine;
   Object.assign(api.eeg, {
@@ -420,6 +420,9 @@ it('compares a derived row with the noise of its own filters when its two inputs
   await v.whenIdle();
   v.get('montage').value = 'bipolar';
   v.get('montage').dispatchEvent(new Event('change'));
+  // applyMontage is async, so whenIdle alone would see the previous window still idle and return before the
+  // new window is even asked for: wait for the channel list to become the one bipolar row first.
+  await vi.waitFor(() => expect(v.state.channels.length).toBe(1), { timeout: 5000 });
   await v.whenIdle();
   // One bipolar row, F3-C3: the 20 uV sine rides on the coarse channel's constant, and the shared scale
   // follows the sine (nice(20) = 20) instead of collapsing to 1 under the coarse input's 30.5 uV step.
