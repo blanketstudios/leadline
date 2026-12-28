@@ -310,3 +310,28 @@ it('counts only scored sleep epochs in the file facts', async () => {
   const facts = v.get('facts').options.map((c) => c.textContent);
   expect(facts[facts.indexOf('Sleep stages') + 1]).toBe('2 scored epochs (1 more outside the recording), AASM stages');
 });
+
+it('draws a constant row as flat at a high sample rate, and a signal of one step beside a coarse channel as a signal', async () => {
+  const v = await viewer();
+  const open = async (name: string, signals: Parameters<typeof synthBytes>[0]['signals']) => {
+    const input = v.get('file-input');
+    input.files = [new File([synthBytes({ records: 12, signals }).slice()], name)];
+    input.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(v.state.info?.fileName).toBe(name));
+    await v.whenIdle();
+  };
+  const row = { unit: 'uV', dmin: -32768, dmax: 32767 };
+  const twelve = (record: number[]) => Array.from({ length: 12 }, () => record);
+  v.get('hp').value = '0.1';
+  v.get('hp').dispatchEvent(new Event('change'));
+  await open('flat.edf', [{ ...row, label: 'C3', spr: 20000, pmin: -400, pmax: 400, records: twelve(Array(20000).fill(32000)) }]);
+  expect(v.state.scales).toEqual([1]);
+  // One step of C3 is 0.098 uV. The other channel has a thousand times the range and is constant.
+  const step = Array.from({ length: 256 }, (_, i) => Math.round(Math.sin((2 * Math.PI * 8 * i) / 256)));
+  await open('small.edf', [
+    { ...row, label: 'C3', spr: 256, pmin: -3200, pmax: 3200, records: twelve(step) },
+    { ...row, label: 'C4', spr: 20000, pmin: -3.2e6, pmax: 3.2e6, records: twelve(Array(20000).fill(1000)) },
+  ]);
+  expect(v.state.scales[0]).toBeGreaterThan(0.05);
+  expect(v.state.scales[0]).toBeLessThan(0.5);
+});

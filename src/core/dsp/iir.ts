@@ -229,6 +229,16 @@ export interface FilterSettings {
 
 export const DEFAULT_FILTERS: FilterSettings = { highpass: 0, lowpass: 0, notch: 0, order: 2, notchQ: 30 };
 
+/**
+ * The rounding noise that these filters leave on a constant value of 1, at most. It grows with the square of the sample
+ * rate over the lowest corner. Measured on constant rows with the settings of the page, at 100 Hz to 40 kHz: 0.008 of
+ * the first term with a high-pass, and less than the sum without one.
+ */
+export function roundingNoise(f: FilterSettings, fs: number): number {
+  const corner = Math.min(...[f.highpass, f.lowpass, f.notch / f.notchQ].filter((hz) => hz > 0));
+  return Number.EPSILON * (0.02 * (fs / corner) ** 2 + 4);
+}
+
 /** The filter stages for one sample rate, in the order they are applied. Stages a rate cannot carry are skipped. */
 export function designChain(f: FilterSettings, fs: number): { stages: Sos[]; skipped: string[] } {
   const stages: Sos[] = [];

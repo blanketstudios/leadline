@@ -4,7 +4,7 @@
  * in Node for tests.
  */
 import { decimateMinMax } from './dsp/decimate';
-import { applyChain, DEFAULT_FILTERS, designChain, settleSamples, type FilterSettings, type Sos } from './dsp/iir';
+import { applyChain, DEFAULT_FILTERS, designChain, roundingNoise, settleSamples, type FilterSettings, type Sos } from './dsp/iir';
 import { spectrogram as stft } from './dsp/spectrogram';
 import { cachedSource } from './edf/cached';
 import { EdfError } from './edf/errors';
@@ -26,8 +26,6 @@ export interface SignalInfo {
   prefiltering: string;
   physicalMin: number;
   physicalMax: number;
-  /** Physical units in one digital step of the recorder. */
-  bitValue: number;
 }
 
 export interface MontageInfo {
@@ -95,6 +93,8 @@ export interface ChannelWindow {
    * shows exactly what the filter settings say.
    */
   skippedFilters: string[];
+  /** Rounding noise the filters can leave on a row that never changes, in its unit. 0 for a row without filters. */
+  noise: number;
 }
 
 export interface WindowResult {
@@ -283,9 +283,9 @@ export class Engine {
       rates.map((fs) => this.derive(m, chosen.filter((d) => d.sampleRate === fs), req.start - 1 / fs, req.start + req.duration + 1 / fs, true)),
     );
     const derived = chosen.map((d) => read[rates.indexOf(d.sampleRate)].shift()!);
-    const channels: ChannelWindow[] = derived.map(({ d, x, t0, breaks, skipped }) => {
+    const channels: ChannelWindow[] = derived.map(({ d, x, t0, breaks, skipped, noise }) => {
       const dec = decimateMinMax(x, t0, d.sampleRate, req.start, req.duration, width);
-      const channel: ChannelWindow = { label: d.label, unit: d.unit, sampleRate: d.sampleRate, group: d.group, kind: d.kind, ...dec, skippedFilters: skipped };
+      const channel: ChannelWindow = { label: d.label, unit: d.unit, sampleRate: d.sampleRate, group: d.group, kind: d.kind, ...dec, skippedFilters: skipped, noise };
       if (dec.mode === 'raw' && breaks.length) {
         const first = Math.round((dec.t0 - t0) * d.sampleRate);
         channel.breaks = breaks.map((i) => i - first).filter((i) => i > 0 && i < dec.data.length);
@@ -403,11 +403,16 @@ export class Engine {
       const plus = byId.get(d.plus)!;
       const x = new Float64Array(plus.data.length);
       const ref = typeof d.minus === 'number' ? byId.get(d.minus)!.data : d.minus === 'average' ? average() : null;
-      for (let k = 0; k < x.length; k++) x[k] = ref ? plus.data[k] - (k < ref.length ? ref[k] : Number.NaN) : plus.data[k];
+      let largest = 0;
+      for (let k = 0; k < x.length; k++) {
+        x[k] = ref ? plus.data[k] - (k < ref.length ? ref[k] : Number.NaN) : plus.data[k];
+        const size = Math.abs(x[k]);
+        if (size > largest) largest = size;
+      }
       const c = chains[i];
       const breaks = plus.breaks ?? [];
       const y = c && c.stages.length ? filterRuns(c.stages, x, breaks) : x;
-      return { d, x: y, t0: plus.t0, breaks, skipped: c ? c.skipped : [] };
+      return { d, x: y, t0: plus.t0, breaks, skipped: c ? c.skipped : [], noise: c ? c.noise * largest : 0 };
     });
   }
 
@@ -420,13 +425,14 @@ export class Engine {
       const fs = d.sampleRate;
       if (d.kind === 'other') {
         const any = f.highpass > 0 || f.lowpass > 0 || f.notch > 0;
-        c = { stages: [], skipped: any ? ['all filters (not an EEG channel)'] : [], margin: 0 };
+        c = { stages: [], skipped: any ? ['all filters (not an EEG channel)'] : [], margin: 0, noise: 0 };
       } else {
         const capped = d.kind === 'eog' && f.highpass > EOG_MAX_HIGHPASS;
-        const { stages, skipped } = designChain(capped ? { ...f, highpass: EOG_MAX_HIGHPASS } : f, fs);
+        const used = capped ? { ...f, highpass: EOG_MAX_HIGHPASS } : f;
+        const { stages, skipped } = designChain(used, fs);
         if (capped) skipped.unshift(`high-pass ${f.highpass} Hz (EOG keeps ${EOG_MAX_HIGHPASS} Hz)`);
         const samples = Math.max(0, ...stages.map((s) => settleSamples(s, 1e-6)));
-        c = { stages, skipped, margin: Math.min(MAX_MARGIN_S, samples / fs) };
+        c = { stages, skipped, margin: Math.min(MAX_MARGIN_S, samples / fs), noise: stages.length ? roundingNoise(used, fs) : 0 };
       }
       this.chains.set(key, c);
     }
@@ -442,6 +448,8 @@ interface Chain {
   stages: Sos[];
   skipped: string[];
   margin: number;
+  /** See roundingNoise. */
+  noise: number;
 }
 
 /** Filters each NaN-free run separately, so no filter ever runs across a recording gap. */
@@ -471,7 +479,6 @@ function signalInfo(s: SignalHeader): SignalInfo {
     prefiltering: s.prefiltering,
     physicalMin: s.physicalMin,
     physicalMax: s.physicalMax,
-    bitValue: s.bitValue,
   };
 }
 
