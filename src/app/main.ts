@@ -40,6 +40,8 @@ interface State {
   specImage: HTMLCanvasElement | null;
   cursorX: number | null;
   rescale: boolean;
+  /** Units whose shared scale is still a placeholder, because no window showed a signal yet. */
+  unmeasured: Set<string>;
   showStageMarks: boolean;
   requestBaseline: number;
   /** Bumped whenever the montage or filters change; a window asked for under an older value is dropped. */
@@ -67,6 +69,7 @@ const S: State = {
   specImage: null,
   cursorX: null,
   rescale: true,
+  unmeasured: new Set(),
   showStageMarks: false,
   requestBaseline: 0,
   settingsGen: 0,
@@ -433,38 +436,43 @@ function autoscale(win: WindowResult) {
   S.scales = [];
   S.offsets = [];
   S.tight = [];
-  // Channels that share a unit and look like EEG share one scale, so their amplitudes stay comparable.
-  const byUnit = new Map<string, number[]>();
-  win.channels.forEach((c, i) => {
+  S.unmeasured.clear();
+  const spreads = win.channels.map((c, i) => {
     const r = robust(c);
     S.offsets[i] = r.median;
     S.tight[i] = !isEegLike(c);
-    S.scales[i] = S.tight[i] ? r.peak * 1.1 : r.spread;
-    const key = unitKey(c.unit);
-    if (!S.tight[i]) byUnit.set(key, [...(byUnit.get(key) ?? []), i]);
+    if (S.tight[i]) S.scales[i] = r.peak * 1.1;
+    else S.unmeasured.add(unitKey(c.unit));
+    return r.spread;
   });
-  let fallback = false;
-  for (const ids of byUnit.values()) {
-    // A flat or missing row has no amplitude to contribute to the shared scale, only what the filters leave on it.
-    const s = ids.filter((i) => S.scales[i] > win.channels[i].noise).map((i) => S.scales[i]).sort((a, b) => a - b);
-    if (s.length === 0) fallback = true;
+  shareScales(win, spreads);
+  S.rescale = false;
+}
+
+/**
+ * Channels that share a unit and look like EEG share one scale, so their amplitudes stay comparable. A unit with
+ * nothing but flat or missing rows in this window gets 1 for now and waits for the first window that shows a signal.
+ */
+function shareScales(win: WindowResult, spreads: number[]) {
+  for (const unit of S.unmeasured) {
+    const ids = win.channels.flatMap((c, i) => (!S.tight[i] && unitKey(c.unit) === unit ? [i] : []));
+    // A flat row has no amplitude to contribute, only what the filters leave on it.
+    const s = ids.map((i) => spreads[i]).filter((v, k) => v > win.channels[ids[k]].noise).sort((a, b) => a - b);
+    if (s.length) S.unmeasured.delete(unit);
     const shared = s.length ? nice(s[Math.floor(s.length / 2)]) : 1;
     for (const i of ids) S.scales[i] = shared;
   }
-  // A shared scale of 1 is a placeholder, not a measurement. While some group had no row whose typical
-  // deviation rises above the rounding noise of its own filters, keep asking for a rescale, so the next
-  // window fits its own signal instead of drawing it against the placeholder. Once every group measured
-  // something, paging only re-centres (updateOffsets) and the picture stays still.
-  S.rescale = fallback;
 }
 
 /** Re-centres every channel on the new window; slow non-EEG channels are also re-fitted to their row. */
 function updateOffsets(win: WindowResult) {
-  win.channels.forEach((c, i) => {
+  const spreads = win.channels.map((c, i) => {
     const r = robust(c);
     S.offsets[i] = r.median;
     if (S.tight[i]) S.scales[i] = r.peak * 1.1;
+    return r.spread;
   });
+  shareScales(win, spreads);
 }
 
 /* ---------------- labels and units ---------------- */

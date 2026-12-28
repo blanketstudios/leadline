@@ -369,8 +369,7 @@ it('keeps real microvolt rows in the shared scale beside a coarse channel of the
 it('pages from a flat first window to signal and the shared scale follows the signal', async () => {
   const v = await viewer();
   // Display filters off, so a flat row is exactly flat and its spread is exactly 0: with no row above the
-  // rounding noise of its own filters the shared scale falls back to the placeholder 1 and must keep
-  // asking for a rescale until a window measures something.
+  // rounding noise of its own filters the shared scale is the placeholder 1 until a window measures something.
   for (const id of ['hp', 'lp', 'notch']) {
     v.get(id).value = '0';
     v.get(id).dispatchEvent(new Event('change'));
@@ -400,6 +399,32 @@ it('pages from a flat first window to signal and the shared scale follows the si
   expect(scales[0]).toBeGreaterThanOrEqual(50);
   expect(scales[0]).toBeLessThanOrEqual(100);
   expect(scales).toEqual([scales[0], scales[0], scales[0], scales[0]]);
+});
+
+it('keeps a measured scale while the rows of another unit stay flat', async () => {
+  const v = await viewer();
+  v.get('span').value = '20';
+  v.get('span').dispatchEvent(new Event('change'));
+  const row = { spr: 64, dmin: -32768, dmax: 32767 };
+  const flat = Array.from({ length: 40 }, () => Array(64).fill(0));
+  const wave = (size: number) => Array.from({ length: 64 }, (_, i) => Math.round(size * Math.sin((2 * Math.PI * 8 * i) / 64)));
+  // Ten times the amplitude in the second half. The millivolt rows never show a signal.
+  const signal = Array.from({ length: 40 }, (_, k) => wave(k < 20 ? 2600 : 26000));
+  const data = synthBytes({ records: 40, signals: [
+    { ...row, unit: 'uV', pmin: -100, pmax: 100, label: 'C3', records: signal },
+    { ...row, unit: 'uV', pmin: -100, pmax: 100, label: 'C4', records: signal },
+    { ...row, unit: 'mV', pmin: -1, pmax: 1, label: 'O1', records: flat },
+    { ...row, unit: 'mV', pmin: -1, pmax: 1, label: 'O2', records: flat },
+  ] });
+  const input = v.get('file-input');
+  input.files = [new File([data.slice()], 'two-units.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  expect(v.state.scales).toEqual([10, 10, 1, 1]);
+  v.goTo(20);
+  await v.whenIdle();
+  expect(v.state.start).toBe(20);
+  expect(v.state.scales).toEqual([10, 10, 1, 1]);
 });
 
 it('compares a derived row with the noise of its own filters when its two inputs have different steps', async () => {
