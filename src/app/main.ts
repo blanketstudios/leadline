@@ -361,7 +361,9 @@ async function pump() {
     if (gen === S.settingsGen && (ticket === wanted || (start === S.start && span === S.span))) {
       S.win = win;
       if (S.rescale) autoscale(win);
-      else updateOffsets(win);
+      // A window paged into view fits its rows again when one of its EEG amplitudes has outgrown the
+      // scale in use; updateOffsets says so. Anything else only re-centres, so steady paging is stable.
+      else if (updateOffsets(win)) autoscale(win);
       served = ticket;
       announceSkipped(win, gen);
       draw();
@@ -443,25 +445,37 @@ function autoscale(win: WindowResult) {
     const key = unitKey(c.unit);
     if (!S.tight[i]) byUnit.set(key, [...(byUnit.get(key) ?? []), i]);
   });
+  let fallback = false;
   for (const [unit, ids] of byUnit) {
     // A flat or missing row has no amplitude to contribute to the shared scale. A filter leaves rounding
     // noise of a flat row that is not zero, far below one step of the recorder.
     const ranges = (S.info?.signals ?? []).filter((c) => unitKey(c.unit) === unit).map((c) => Math.abs(c.physicalMax - c.physicalMin));
     const floor = Math.max(0, ...ranges) * 1e-9;
     const s = ids.map((i) => S.scales[i]).filter((v) => v > floor).sort((a, b) => a - b);
+    if (s.length === 0) fallback = true;
     const shared = s.length ? nice(s[Math.floor(s.length / 2)]) : 1;
     for (const i of ids) S.scales[i] = shared;
   }
-  S.rescale = false;
+  // A shared scale of 1 is a placeholder, not a measurement. While some group had no amplitude to
+  // measure, keep asking for a rescale, so the next window fits its own signal instead of drawing it
+  // against the placeholder; once every group measured, paging keeps the scales (updateOffsets).
+  S.rescale = fallback;
 }
 
-/** Re-centres every channel on the new window; slow non-EEG channels are also re-fitted to their row. */
+/** Re-centres every channel on the new window; slow non-EEG channels are also re-fitted to their row.
+ *  Returns true when an EEG row's measured spread has outgrown the scale in use by more than four
+ *  times, far past the renderer's clip reach of 1.6, where the waves would be drawn out of their rows
+ *  and cut flat until some setting asked for a rescale. Steady paging stays near 1 and a flat window
+ *  never trips it, so ordinary scrolling does not make the picture jump. */
 function updateOffsets(win: WindowResult) {
+  let outgrown = false;
   win.channels.forEach((c, i) => {
     const r = robust(c);
     S.offsets[i] = r.median;
     if (S.tight[i]) S.scales[i] = r.peak * 1.1;
+    else if (r.spread > (S.scales[i] || 1) * 4) outgrown = true;
   });
+  return outgrown;
 }
 
 /* ---------------- labels and units ---------------- */

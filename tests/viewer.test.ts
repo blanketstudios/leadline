@@ -56,6 +56,7 @@ async function viewer() {
   await import('../src/app/main');
   const api = (window as unknown as { __leadline: {
     eeg: EngineClient; whenIdle(): Promise<void>; openSample(key: string): Promise<void>;
+    goTo(t: number): void;
     state: { scales: number[]; info: RecordingInfo; spec: SpectrogramTile | null; specImage: HTMLCanvasElement | null; start: number };
   } }).__leadline;
   let engine: Engine;
@@ -309,4 +310,77 @@ it('counts only scored sleep epochs in the file facts', async () => {
   await v.whenIdle();
   const facts = v.get('facts').options.map((c) => c.textContent);
   expect(facts[facts.indexOf('Sleep stages') + 1]).toBe('2 scored epochs (1 more outside the recording), AASM stages');
+});
+
+it('pages from a flat first window to signal and the shared scale follows the signal', async () => {
+  const v = await viewer();
+  // A 20 s window so the first window is exactly the flat half of the file, and display filters off so a
+  // flat row is exactly flat: with nothing to measure, the shared scale falls back to 1.
+  for (const id of ['hp', 'lp', 'notch']) {
+    v.get(id).value = '0';
+    v.get(id).dispatchEvent(new Event('change'));
+  }
+  v.get('span').value = '20';
+  v.get('span').dispatchEvent(new Event('change'));
+  // 40 s, four EEG rows in microvolts: 20 s flat on every row, then a 50 uV sine on the first two rows.
+  const row = { unit: 'uV', spr: 64, pmin: -100, pmax: 100, dmin: -32768, dmax: 32767 };
+  const flat = Array.from({ length: 20 }, () => Array(64).fill(0));
+  const sine = (r: number) => Array.from({ length: 64 }, (_, i) => Math.round(16384 * Math.sin((2 * Math.PI * 8 * (r * 64 + i)) / 64)));
+  const signal = Array.from({ length: 20 }, (_, r) => sine(r + 20));
+  const data = synthBytes({ records: 40, signals: [
+    { ...row, label: 'C3', records: [...flat, ...signal] },
+    { ...row, label: 'C4', records: [...flat, ...signal] },
+    { ...row, label: 'O1', records: [...flat, ...flat] },
+    { ...row, label: 'O2', records: [...flat, ...flat] },
+  ] });
+  const input = v.get('file-input');
+  input.files = [new File([data.slice()], 'flat-then-signal.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  // The first window is flat on every row, so the shared scale falls back to 1 for lack of an amplitude.
+  expect(v.state.start).toBe(0);
+  expect(v.state.scales).toEqual([1, 1, 1, 1]);
+  // Page forward to the signal. The window reply must ask for a rescale while no row had an amplitude to
+  // measure, so the shared scale follows the 50 uV sine instead of staying at the fallback of 1.
+  v.goTo(20);
+  await v.whenIdle();
+  expect(v.state.start).toBe(20);
+  const { scales } = v.state;
+  expect(scales[0]).toBeGreaterThanOrEqual(50);
+  expect(scales[0]).toBeLessThanOrEqual(100);
+  expect(scales).toEqual([scales[0], scales[0], scales[0], scales[0]]);
+});
+
+it('pages from a flat first window to signal under the default display filters and the scale follows', async () => {
+  const v = await viewer();
+  // The same recording with the filters a plain EEG file opens with (1 Hz high-pass, 70 Hz low-pass). The
+  // zero-phase filter leaves a small pre-echo of the onset inside the flat first window, so the shared scale
+  // measures that instead of falling back to 1; either way it sits far below the 50 uV signal, and paging
+  // must fit the scale to the signal rather than keep the flat window's.
+  v.get('span').value = '20';
+  v.get('span').dispatchEvent(new Event('change'));
+  const row = { unit: 'uV', spr: 64, pmin: -100, pmax: 100, dmin: -32768, dmax: 32767 };
+  const flat = Array.from({ length: 20 }, () => Array(64).fill(0));
+  const sine = (r: number) => Array.from({ length: 64 }, (_, i) => Math.round(16384 * Math.sin((2 * Math.PI * 8 * (r * 64 + i)) / 64)));
+  const signal = Array.from({ length: 20 }, (_, r) => sine(r + 20));
+  const data = synthBytes({ records: 40, signals: [
+    { ...row, label: 'C3', records: [...flat, ...signal] },
+    { ...row, label: 'C4', records: [...flat, ...signal] },
+    { ...row, label: 'O1', records: [...flat, ...flat] },
+    { ...row, label: 'O2', records: [...flat, ...flat] },
+  ] });
+  const input = v.get('file-input');
+  input.files = [new File([data.slice()], 'flat-then-signal.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  const first = v.state.scales;
+  expect(first).toEqual([first[0], first[0], first[0], first[0]]);
+  expect(first[0]).toBeLessThan(50);
+  v.goTo(20);
+  await v.whenIdle();
+  expect(v.state.start).toBe(20);
+  const { scales } = v.state;
+  expect(scales[0]).toBeGreaterThanOrEqual(50);
+  expect(scales[0]).toBeLessThanOrEqual(100);
+  expect(scales).toEqual([scales[0], scales[0], scales[0], scales[0]]);
 });
