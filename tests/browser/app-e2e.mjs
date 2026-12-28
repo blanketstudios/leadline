@@ -407,7 +407,7 @@ try {
   const afterRefit = await readScale();
   check(
     'a provisional scale is refitted on the first page with signal and the label shows the new value',
-    beforeRefit.scale === 1 && afterRefit.scale > 1 && afterRefit.text.includes(String(afterRefit.scale)) && beforeRefit.text !== afterRefit.text,
+    afterRefit.scale >= 50 && beforeRefit.scale < afterRefit.scale && afterRefit.text.includes(String(afterRefit.scale)) && beforeRefit.text !== afterRefit.text,
     `${JSON.stringify(beforeRefit)} -> ${JSON.stringify(afterRefit)}`,
   );
   await refitPage.close();

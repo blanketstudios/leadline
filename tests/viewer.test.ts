@@ -490,8 +490,8 @@ it('keeps a mostly flat window provisional when a filter pre-echoes a later onse
   const v = await viewer();
   // Default display filters (1 Hz high-pass). The zero-phase filter reads ahead into the onset at 20 s and
   // leaves a pre-echo inside the flat first window (about a quarter of its columns carry amplitude), but the
-  // typical deviation - the median of |v - median| - stays at rounding noise, so the window is provisional:
-  // the shared scale is the placeholder 1, and paging to the signal fits it instead of keeping the pre-echo's.
+  // typical deviation - the median of |v - median| - stays at rounding noise, so the scale is not settled:
+  // paging to the signal fits it instead of keeping the pre-echo's.
   v.get('span').value = '20';
   v.get('span').dispatchEvent(new Event('change'));
   const row = { unit: 'uV', spr: 64, pmin: -100, pmax: 100, dmin: -32768, dmax: 32767 };
@@ -511,14 +511,36 @@ it('keeps a mostly flat window provisional when a filter pre-echoes a later onse
   input.files = [new File([data.slice()], 'flat-then-signal.edf')];
   input.dispatchEvent(new Event('change'));
   await v.whenIdle();
-  expect(v.state.scales).toEqual([1, 1, 1, 1]);
+  const first = v.state.scales[0];
   v.goTo(20);
   await v.whenIdle();
   expect(v.state.start).toBe(20);
   const { scales } = v.state;
+  expect(scales[0]).toBeGreaterThan(first);
   expect(scales[0]).toBeGreaterThanOrEqual(50);
   expect(scales[0]).toBeLessThanOrEqual(100);
   expect(scales).toEqual([scales[0], scales[0], scales[0], scales[0]]);
+});
+
+it('fits a short signal at the end of a flat window, so its waves stay in their rows', async () => {
+  const v = await viewer();
+  for (const id of ['hp', 'lp', 'notch']) {
+    v.get(id).value = '0';
+    v.get(id).dispatchEvent(new Event('change'));
+  }
+  v.get('span').value = '20';
+  v.get('span').dispatchEvent(new Event('change'));
+  const row = { unit: 'uV', spr: 64, pmin: -100, pmax: 100, dmin: -32768, dmax: 32767 };
+  const sine = Array.from({ length: 64 }, (_, i) => Math.round(16384 * Math.sin((2 * Math.PI * 8 * i) / 64)));
+  // Signal in the last four of the first twenty seconds.
+  const records = Array.from({ length: 40 }, (_, r) => (r < 16 ? Array(64).fill(0) : sine));
+  const data = synthBytes({ records: 40, signals: ['C3', 'C4'].map((label) => ({ ...row, label, records })) });
+  const input = v.get('file-input');
+  input.files = [new File([data.slice()], 'short-signal.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  expect(v.state.scales[0]).toBeGreaterThanOrEqual(50);
+  expect(v.state.scales[0]).toBeLessThanOrEqual(100);
 });
 
 async function artifactOnAllRows(filtersOff: boolean) {

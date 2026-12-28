@@ -40,7 +40,7 @@ interface State {
   specImage: HTMLCanvasElement | null;
   cursorX: number | null;
   rescale: boolean;
-  /** Units whose shared scale is still a placeholder, because no window showed a signal yet. */
+  /** Units whose shared scale is not settled, because no window showed a steady signal yet. */
   unmeasured: Set<string>;
   showStageMarks: boolean;
   requestBaseline: number;
@@ -423,8 +423,6 @@ function robust(c: WindowResult['channels'][number]) {
   amps.sort((a, b) => a - b);
   const peak = amps[amps.length - 1];
   const spread = amps[Math.floor(amps.length * 0.98)] || peak;
-  // The typical deviation is the median of |v - median|, not a high percentile: a few samples of filter
-  // pre-echo or of one artifact must not mark a window that is flat for the most part as measured.
   const typical = amps[Math.floor(amps.length / 2)];
   return { median, spread, typical, peak: peak || 1 };
 }
@@ -453,26 +451,25 @@ function autoscale(win: WindowResult) {
 }
 
 /**
- * Channels that share a unit and look like EEG share one scale, so their amplitudes stay comparable. A unit with
- * nothing but flat or missing rows in this window gets 1 for now and waits for the first window that shows a signal.
+ * Channels that share a unit and look like EEG share one scale, so their amplitudes stay comparable. The scale of
+ * a unit is settled by the first window in which one of its rows shows a signal most of the time. Until then it
+ * follows the little there is (the start of a signal, or what the filters spread ahead of it), or is 1.
  */
 function shareScales(win: WindowResult, stats: ReturnType<typeof robust>[]) {
   for (const unit of S.unmeasured) {
     const ids = win.channels.flatMap((c, i) => (!S.tight[i] && unitKey(c.unit) === unit ? [i] : []));
-    // A row counts as measured only when its typical deviation rises above the rounding noise its own filters
-    // can leave; the fit itself keeps the high percentile of the rows that measured.
-    const s = ids
+    // A flat row has no amplitude to contribute, only what the filters leave on it.
+    const steady = ids.filter((i) => stats[i].typical > win.channels[i].noise);
+    if (steady.length) S.unmeasured.delete(unit);
+    const s = (steady.length ? steady : ids.filter((i) => stats[i].spread > win.channels[i].noise))
       .map((i) => stats[i].spread)
-      .filter((v, k) => stats[ids[k]].typical > win.channels[ids[k]].noise)
       .sort((a, b) => a - b);
-    if (s.length) S.unmeasured.delete(unit);
     const shared = s.length ? nice(s[Math.floor(s.length / 2)]) : 1;
     for (const i of ids) S.scales[i] = shared;
   }
 }
 
-/** Re-centres every channel on the new window; slow non-EEG channels are also re-fitted to their row,
- *  and units still unmeasured are fitted again, so a provisional scale follows the first real signal. */
+/** Re-centres every channel on the new window; slow non-EEG channels are also re-fitted to their row. */
 function updateOffsets(win: WindowResult) {
   const stats = win.channels.map((c, i) => {
     const r = robust(c);
