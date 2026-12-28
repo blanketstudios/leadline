@@ -347,6 +347,26 @@ try {
 
   // A truncated file opened over a recording: the offer stays as a toast until pressed.
   const motorBytes = readFileSync('public/samples/S001R03.edf');
+  const mixedUnits = Buffer.from(motorBytes);
+  const signalCount = Number(mixedUnits.toString('ascii', 252, 256));
+  const unitsOffset = 256 + 96 * signalCount;
+  mixedUnits.write('uV'.padEnd(8), unitsOffset, 'latin1');
+  mixedUnits.write('\u00b5V'.padEnd(8), unitsOffset + 8, 'latin1');
+  // Give the second row a different amplitude so equal scales depend on actually grouping the units.
+  mixedUnits.write('-1000000', unitsOffset + 8 * signalCount + 8, 'latin1');
+  mixedUnits.write('1000000 ', unitsOffset + 16 * signalCount + 8, 'latin1');
+  const scalePage = await newPage({ width: 1440, height: 900 });
+  await scalePage.setInputFiles('#file-input', { name: 'mixed-units.edf', mimeType: 'application/octet-stream', buffer: mixedUnits });
+  await ready(scalePage);
+  await settle(scalePage);
+  const [scales, labels] = await scalePage.evaluate(() => {
+    const rows = [...document.querySelectorAll('#labels .row-label')].slice(0, 2);
+    return [window.__leadline.state.scales.slice(0, 2), rows.map((row) => row.querySelector('.val').textContent)];
+  });
+  check('neighboring microvolt spellings share a scale and label',
+    scales.length === 2 && scales[0] === scales[1] && Boolean(labels[0]) && labels[1] === '',
+    `${scales.join(', ')} | ${labels.join(', ')}`);
+  await scalePage.close();
   const cut = Buffer.from(motorBytes.subarray(0, Math.floor(motorBytes.length * 0.6)));
   await page.setInputFiles('#file-input', { name: 'cut-short.edf', mimeType: 'application/octet-stream', buffer: cut });
   await page.waitForFunction(() => /ends early/.test(document.getElementById('busy').textContent), null, { timeout: 20000 });
