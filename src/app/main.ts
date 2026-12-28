@@ -145,9 +145,9 @@ async function readFiles(files: File[], allowTruncated: boolean) {
       } catch (e) {
         const code = (e as { code?: string }).code;
         if (code === 'ANNOTATIONS_ONLY') continue;
-        if (file === sorted[0] || code === 'TRUNCATED') throw e;
-        // Another kind of file dropped with a scoring file is only named by addAnnotations.
-        if (/\.(edf|bdf|rec)$/i.test(file.name)) failed ??= { file, error: e };
+        if (code === 'TRUNCATED') throw e;
+        // Keep the first candidate's error if nothing opens. Later non-recording files are only named by addAnnotations.
+        if (file === sorted[0] || /\.(edf|bdf|rec)$/i.test(file.name)) failed ??= { file, error: e };
       }
     }
     if (!info && failed) {
