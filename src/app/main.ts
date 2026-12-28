@@ -443,13 +443,19 @@ function autoscale(win: WindowResult) {
     const key = unitKey(c.unit);
     if (!S.tight[i]) byUnit.set(key, [...(byUnit.get(key) ?? []), i]);
   });
+  let fallback = false;
   for (const ids of byUnit.values()) {
     // A flat or missing row has no amplitude to contribute to the shared scale, only what the filters leave on it.
     const s = ids.filter((i) => S.scales[i] > win.channels[i].noise).map((i) => S.scales[i]).sort((a, b) => a - b);
+    if (s.length === 0) fallback = true;
     const shared = s.length ? nice(s[Math.floor(s.length / 2)]) : 1;
     for (const i of ids) S.scales[i] = shared;
   }
-  S.rescale = false;
+  // A shared scale of 1 is a placeholder, not a measurement. While some group had no row whose typical
+  // deviation rises above the rounding noise of its own filters, keep asking for a rescale, so the next
+  // window fits its own signal instead of drawing it against the placeholder. Once every group measured
+  // something, paging only re-centres (updateOffsets) and the picture stays still.
+  S.rescale = fallback;
 }
 
 /** Re-centres every channel on the new window; slow non-EEG channels are also re-fitted to their row. */
