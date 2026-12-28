@@ -13,11 +13,13 @@ export function markInView(mark: { onset: number; duration: number | null }, vie
 }
 
 /**
- * The finest step of the recorders whose signals share a unit. A filter leaves rounding noise on a flat row, far
- * below one step, and that noise must not set the shared scale. The finest step counts, so that one coarse channel
- * cannot keep the real signals beside it out of the scale.
+ * Up to this spread a row counts as flat. A filter leaves rounding noise on a constant value: at most 1.2e-12 of the
+ * value for each hertz of the sample rate, measured with every filter setting of the page. That is far below one step
+ * of a recorder, so a small real signal stays above it, also after an average reference.
  */
-export function scaleFloor(signals: readonly { unit: string; bitValue: number }[], unit: string): number {
-  const steps = signals.filter((c) => unitKey(c.unit) === unitKey(unit)).map((c) => Math.abs(c.bitValue)).filter((step) => step > 0);
-  return steps.length ? Math.min(...steps) : 0;
+export function flatLimit(signals: readonly { unit: string; sampleRate: number; physicalMin: number; physicalMax: number }[], unit: string): number {
+  const limits = signals
+    .filter((c) => unitKey(c.unit) === unitKey(unit))
+    .map((c) => 3e-12 * c.sampleRate * Math.max(Math.abs(c.physicalMin), Math.abs(c.physicalMax)));
+  return Math.max(0, ...limits);
 }

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { displayedView, markInView, scaleFloor } from '../src/app/view';
+import { displayedView, flatLimit, markInView } from '../src/app/view';
+import { applyChain, designChain } from '../src/core/dsp/iir';
 
 it('keeps the clock and cursor on the drawn samples while a pan and zoom are pending', () => {
   const win = { start: 10, duration: 30, channels: [], elapsedMs: 1 };
@@ -25,14 +26,19 @@ it('counts a mark as in view while any of its length is', () => {
   }
 });
 
-it('keeps the rounding noise of a flat row out of the shared scale', () => {
-  // 16 bits over 400 uV. A high-pass at 0.1 Hz leaves noise of about 1e-6 uV on a constant row at 10 kHz.
-  const step = 400 / 65535;
-  const eeg = { unit: 'uV', bitValue: step };
-  expect(scaleFloor([eeg], 'uV')).toBe(step);
-  expect(scaleFloor([eeg], 'uV')).toBeGreaterThan(1e-6);
-  // A coarse channel beside it must not hide a real signal of a few microvolts.
-  expect(scaleFloor([{ unit: '\u00b5V', bitValue: 100 }, eeg], 'uV')).toBe(step);
-  expect(scaleFloor([eeg], 'mV')).toBe(0);
-  expect(scaleFloor([{ unit: 'uV', bitValue: 0 }], 'uV')).toBe(0);
+it('counts a filtered constant row as flat and a signal below one step as a signal', () => {
+  const spread = (value: number, fs: number, highpass: number) => {
+    const { stages } = designChain({ highpass, lowpass: 0, notch: 0, order: 2, notchQ: 30 }, fs);
+    const y = applyChain(stages, new Float64Array(fs * 10).fill(value));
+    return y.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+  };
+  for (const sampleRate of [256, 2000, 20000]) {
+    const eeg = { unit: 'uV', sampleRate, physicalMin: -400, physicalMax: 400 };
+    for (const highpass of [0.1, 1]) expect(spread(399.9, sampleRate, highpass), `${sampleRate} Hz`).toBeLessThan(flatLimit([eeg], 'uV'));
+    // One of three electrodes moves by one step of 16 bits: the average reference leaves a third of a step.
+    expect(800 / 65535 / 3).toBeGreaterThan(100 * flatLimit([eeg], 'uV'));
+  }
+  // A coarse channel with the same unit does not hide a signal of a few microvolts.
+  expect(flatLimit([{ unit: '\u00b5V', sampleRate: 512, physicalMin: -3.2e6, physicalMax: 3.2e6 }], 'uV')).toBeLessThan(0.01);
+  expect(flatLimit([], 'uV')).toBe(0);
 });

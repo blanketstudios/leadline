@@ -11,7 +11,7 @@ import { depthLabels, drawDepth, drawSpectrogram, drawTraces, readPalette, sizeC
 import { formatFileSize } from './size';
 import { chooseTickStep } from './ticks';
 import { fmtDuration, hms } from './time';
-import { displayedView, markInView, scaleFloor } from './view';
+import { displayedView, flatLimit, markInView } from './view';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -446,7 +446,7 @@ function autoscale(win: WindowResult) {
   for (const [unit, ids] of byUnit) {
     // A flat or missing row has no amplitude to contribute to the shared scale. A filter leaves rounding
     // noise of a flat row that is not zero, far below one step of the recorder.
-    const floor = scaleFloor(S.info?.signals ?? [], unit);
+    const floor = flatLimit(S.info?.signals ?? [], unit);
     const s = ids.map((i) => S.scales[i]).filter((v) => v > floor).sort((a, b) => a - b);
     const shared = s.length ? nice(s[Math.floor(s.length / 2)]) : 1;
     for (const i of ids) S.scales[i] = shared;

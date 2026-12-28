@@ -26,8 +26,6 @@ export interface SignalInfo {
   prefiltering: string;
   physicalMin: number;
   physicalMax: number;
-  /** Physical units in one digital step of the recorder. */
-  bitValue: number;
 }
 
 export interface MontageInfo {
@@ -471,7 +469,6 @@ function signalInfo(s: SignalHeader): SignalInfo {
     prefiltering: s.prefiltering,
     physicalMin: s.physicalMin,
     physicalMax: s.physicalMax,
-    bitValue: s.bitValue,
   };
 }
 
