@@ -521,43 +521,49 @@ it('keeps a mostly flat window provisional when a filter pre-echoes a later onse
   expect(scales).toEqual([scales[0], scales[0], scales[0], scales[0]]);
 });
 
-it('never moves a measured scale for an artifact on all rows, filters off and default', async () => {
-  for (const filtersOff of [true, false]) {
-    const v = await viewer();
-    if (filtersOff) {
-      for (const id of ['hp', 'lp', 'notch']) {
-        v.get(id).value = '0';
-        v.get(id).dispatchEvent(new Event('change'));
-      }
+async function artifactOnAllRows(filtersOff: boolean) {
+  const v = await viewer();
+  if (filtersOff) {
+    for (const id of ['hp', 'lp', 'notch']) {
+      v.get(id).value = '0';
+      v.get(id).dispatchEvent(new Event('change'));
     }
-    v.get('span').value = '20';
-    v.get('span').dispatchEvent(new Event('change'));
-    const row = { unit: 'uV', spr: 64, pmin: -1000, pmax: 1000, dmin: -32768, dmax: 32767 };
-    const sine = (amp: number, r: number) =>
-      Array.from({ length: 64 }, (_, i) => Math.round((amp / 2000) * 65535 * Math.sin((2 * Math.PI * 8 * (r * 64 + i)) / 64)));
-    const band = (amp: number, from: number) => Array.from({ length: 20 }, (_, r) => sine(amp, r + from));
-    const data = synthBytes({
-      records: 60,
-      signals: ['C3', 'C4', 'O1', 'O2'].map((label) => ({
-        ...row,
-        label,
-        records: [...band(50, 0), ...band(600, 20), ...band(5, 40)],
-      })),
-    });
-    const input = v.get('file-input');
-    input.files = [new File([data.slice()], 'artifact.edf')];
-    input.dispatchEvent(new Event('change'));
-    await v.whenIdle();
-    const open = v.state.scales.slice();
-    expect(open[0]).toBeGreaterThan(1);
-    expect(open).toEqual([open[0], open[0], open[0], open[0]]);
-    v.goTo(20);
-    await v.whenIdle();
-    expect(v.state.scales).toEqual(open);
-    v.goTo(40);
-    await v.whenIdle();
-    expect(v.state.scales).toEqual(open);
   }
+  v.get('span').value = '20';
+  v.get('span').dispatchEvent(new Event('change'));
+  const row = { unit: 'uV', spr: 64, pmin: -1000, pmax: 1000, dmin: -32768, dmax: 32767 };
+  const sine = (amp: number, r: number) =>
+    Array.from({ length: 64 }, (_, i) => Math.round((amp / 2000) * 65535 * Math.sin((2 * Math.PI * 8 * (r * 64 + i)) / 64)));
+  const band = (amp: number, from: number) => Array.from({ length: 20 }, (_, r) => sine(amp, r + from));
+  const data = synthBytes({
+    records: 60,
+    signals: ['C3', 'C4', 'O1', 'O2'].map((label) => ({
+      ...row,
+      label,
+      records: [...band(50, 0), ...band(600, 20), ...band(5, 40)],
+    })),
+  });
+  const input = v.get('file-input');
+  input.files = [new File([data.slice()], 'artifact.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  const open = v.state.scales.slice();
+  expect(open[0]).toBeGreaterThan(1);
+  expect(open).toEqual([open[0], open[0], open[0], open[0]]);
+  v.goTo(20);
+  await v.whenIdle();
+  expect(v.state.scales).toEqual(open);
+  v.goTo(40);
+  await v.whenIdle();
+  expect(v.state.scales).toEqual(open);
+}
+
+it('never moves a measured scale for an artifact on all rows with the filters off', async () => {
+  await artifactOnAllRows(true);
+});
+
+it('never moves a measured scale for an artifact on all rows under the default filters', async () => {
+  await artifactOnAllRows(false);
 });
 
 it('never moves a measured scale for an artifact on one row', async () => {
