@@ -102,6 +102,33 @@ it('opens a small recording with its larger scoring file instead of adding the s
   expect(await v.eeg.annotations()).toMatchObject([{ text: 'note', source: 'scores.edf' }]);
 });
 
+it('opens a recording and names its larger damaged companion in the notes', async () => {
+  const v = await viewer();
+  const signal = synthBytes({ records: 10, signals: [{ label: 'Temp', spr: 1 }] });
+  const input = v.get('file-input');
+  input.files = [
+    new File([signal.slice()], 'short.edf'),
+    new File([new Uint8Array(signal.length + 1)], 'broken-scores.edf'),
+  ];
+  input.dispatchEvent(new Event('change'));
+  await vi.waitFor(() => expect(v.state.info?.fileName).toBe('short.edf'));
+  await v.whenIdle();
+  expect(v.current()).toBe('short.edf');
+  expect(v.get('notes').options.map((note) => note.textContent)).toEqual(
+    expect.arrayContaining([expect.stringContaining('broken-scores.edf was not added:')]),
+  );
+});
+
+it('still explains how to open a scoring file selected alone', async () => {
+  const v = await viewer();
+  const scores = synthBytes({ reserved: 'EDF+C', records: 1, signals: [annotationSignal([])] });
+  const input = v.get('file-input');
+  input.files = [new File([scores.slice()], 'scores.edf')];
+  input.dispatchEvent(new Event('change'));
+  await vi.waitFor(() => expect(v.get('start-error').textContent).toContain('It holds only annotations'));
+  expect(v.state.info).toBeNull();
+});
+
 it.each([null, 'previous.edf'])('names a damaged recording chosen with a larger scoring file (already open: %s)', async (open) => {
   const v = await viewer();
   if (open) {
