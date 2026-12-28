@@ -7,6 +7,7 @@ import { hann, spectrogram } from '../src/core/dsp/spectrogram';
 import { cachedSource } from '../src/core/edf/cached';
 import { contiguityTolerance } from '../src/core/edf/recording';
 import { bytesSource } from '../src/core/edf/source';
+import { unitKey } from '../src/core/montage';
 
 describe('FFT helpers', () => {
   it('power-of-two checks and rounding up', () => {
@@ -186,5 +187,15 @@ describe('contiguityTolerance', () => {
     expect(contiguityTolerance(header([1]))).toBeCloseTo(0.5, 9);
     expect(contiguityTolerance(header([]))).toBe(1e-7);
     expect(contiguityTolerance(header([1e9]))).toBe(1e-7);
+  });
+});
+
+describe('unitKey', () => {
+  it('maps uV and both micro signs to one key and leaves other units alone', () => {
+    expect(unitKey('uV')).toBe('uV');
+    expect(unitKey('\u00b5V')).toBe('uV'); // micro sign, as a latin-1 header byte decodes it
+    expect(unitKey('\u03bcV')).toBe('uV'); // greek small letter mu
+    expect(unitKey('mV')).toBe('mV');
+    expect(unitKey('V')).toBe('V');
   });
 });

@@ -455,3 +455,33 @@ it('compares a derived row with the noise of its own filters when its two inputs
   expect(v.state.scales[0]).toBeGreaterThanOrEqual(10);
   expect(v.state.scales[0]).toBeLessThanOrEqual(50);
 });
+
+it('shares one scale across the uV and micro-sign spellings of one unit', async () => {
+  const v = await viewer();
+  // Two EEG rows in one physical unit spelled two ways: C3 in uV with a 10 uV sine, C4 in the micro-sign
+  // spelling with a 30 uV sine. The header reader decodes fields as latin-1, so the micro sign travels as
+  // byte 0xB5; synthBytes encodes UTF-8, so that byte is patched in after building. Grouped by exact string
+  // the rows would take scales 10 and 50; compared through unitKey they are one group and share one scale.
+  const row = { spr: 64, pmin: -100, pmax: 100, dmin: -32768, dmax: 32767 };
+  const wave = (microvolts: number) => {
+    const digital = Math.round((microvolts * 65535) / 200);
+    return Array.from({ length: 64 }, (_, i) => Math.round(digital * Math.sin((2 * Math.PI * 8 * i) / 64)));
+  };
+  const signals = [
+    { ...row, label: 'C3', unit: 'uV', records: Array.from({ length: 12 }, () => wave(10)) },
+    { ...row, label: 'C4', unit: 'uV', records: Array.from({ length: 12 }, () => wave(30)) },
+  ];
+  const data = synthBytes({ records: 12, signals });
+  // The 8-byte unit field of signal i sits at 256 + 96 * signalCount + 8 * i (16-byte labels and 80-byte
+  // transducers of every signal come first); patch C4's first unit byte to the latin-1 micro sign.
+  const unitAt = (i: number) => 256 + 96 * signals.length + 8 * i;
+  data[unitAt(1)] = 0xb5;
+  const input = v.get('file-input');
+  input.files = [new File([data.slice()], 'micro-spellings.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  expect(v.state.scales.length).toBe(2);
+  expect(v.state.scales[0]).toBe(v.state.scales[1]);
+  expect(v.state.scales[0]).toBeGreaterThanOrEqual(10);
+  expect(v.state.scales[0]).toBeLessThanOrEqual(100);
+});
