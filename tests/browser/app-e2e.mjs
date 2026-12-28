@@ -373,7 +373,7 @@ try {
     const f = (v, w) => String(v).padEnd(w, ' ');
     const ns = 2;
     const spr = 64;
-    const records = 40;
+    const records = 60;
     const two = (get, w) => [0, 1].map((i) => f(get(i), w)).join('');
     const head =
       f(0, 8) + f('X X X X', 80) + f('X X', 80) + '01.01.2000.00.00' + f(256 * (ns + 1), 8) + f('', 44) + f(records, 8) + f(1, 8) + f(ns, 4) +
@@ -384,7 +384,7 @@ try {
       const rec = Buffer.alloc(2 * spr * ns);
       for (let i = 0; i < ns; i++)
         for (let k = 0; k < spr; k++) {
-          const v = r < 20 ? 0 : Math.round(16384 * Math.sin((2 * Math.PI * 8 * (r * spr + k)) / spr));
+          const v = r < 30 ? 0 : Math.round(16384 * Math.sin((2 * Math.PI * 8 * (r * spr + k)) / spr));
           rec.writeInt16LE(v, 2 * (i * spr + k));
         }
       parts.push(rec);
@@ -392,7 +392,6 @@ try {
     return Buffer.concat(parts);
   };
   const refitPage = await newPage({ width: 1440, height: 900 });
-  await refitPage.selectOption('#span', '20');
   await refitPage.setInputFiles('#file-input', { name: 'flat-then-signal.edf', mimeType: 'application/octet-stream', buffer: flatThenSignal() });
   await ready(refitPage);
   await settle(refitPage);
@@ -402,8 +401,8 @@ try {
       return { scale: window.__leadline.state.scales[0], text: row ? row.querySelector('.scale').textContent : '' };
     });
   const beforeRefit = await readScale();
-  await refitPage.evaluate(() => window.__leadline.goTo(20));
-  await refitPage.waitForFunction(() => window.__leadline.state.start === 20 && window.__leadline.ready, null, { timeout: 20000 });
+  await refitPage.evaluate(() => window.__leadline.goTo(30));
+  await refitPage.waitForFunction(() => window.__leadline.state.start === 30 && window.__leadline.ready, null, { timeout: 20000 });
   await settle(refitPage);
   const afterRefit = await readScale();
   check(
