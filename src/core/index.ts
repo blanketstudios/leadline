@@ -12,5 +12,5 @@ export type { Annotation } from './edf/tal';
 export { butter, iirnotch, sosfiltfilt, designChain, DEFAULT_FILTERS, type FilterSettings } from './dsp/iir';
 export { spectrogram } from './dsp/spectrogram';
 export { decimateMinMax } from './dsp/decimate';
-export { buildMontages, channelKind, electrodeOf, EOG_MAX_HIGHPASS, isEegLike, isSleepRecording, parseElectrode, DOUBLE_BANANA, type ChannelKind, type Montage, type MontageId, type Derivation } from './montage';
+export { buildMontages, channelKind, electrodeOf, EOG_MAX_HIGHPASS, isEegLike, isSleepRecording, parseElectrode, unitKey, DOUBLE_BANANA, type ChannelKind, type Montage, type MontageId, type Derivation } from './montage';
 export { buildHypnogram, stageOf, type Hypnogram, type Stage, type StageEpoch } from './hypnogram';

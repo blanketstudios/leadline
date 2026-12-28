@@ -3,7 +3,7 @@
  * view state, input handling and drawing. Window requests are coalesced: one in flight at a time, and a reply
  * for a superseded request is dropped.
  */
-import { createEngineClient, isEegLike, isSleepRecording, stageOf, type AnnotationItem, type Derivation, type Hypnogram, type RecordingInfo, type SpectrogramTile, type WindowResult } from '../core/index';
+import { createEngineClient, isEegLike, isSleepRecording, stageOf, unitKey, type AnnotationItem, type Derivation, type Hypnogram, type RecordingInfo, type SpectrogramTile, type WindowResult } from '../core/index';
 import type { RequestCount } from '../core/protocol';
 import { addAnnotations } from './annotations';
 import { fmtVal } from './readout';
@@ -145,9 +145,9 @@ async function readFiles(files: File[], allowTruncated: boolean) {
       } catch (e) {
         const code = (e as { code?: string }).code;
         if (code === 'ANNOTATIONS_ONLY') continue;
-        if (file === sorted[0] || code === 'TRUNCATED') throw e;
-        // Another kind of file dropped with a scoring file is only named by addAnnotations.
-        if (/\.(edf|bdf|rec)$/i.test(file.name)) failed ??= { file, error: e };
+        if (code === 'TRUNCATED') throw e;
+        // Keep the first candidate's error if nothing opens. Later non-recording files are only named by addAnnotations.
+        if (file === sorted[0] || /\.(edf|bdf|rec)$/i.test(file.name)) failed ??= { file, error: e };
       }
     }
     if (!info && failed) {
@@ -440,7 +440,8 @@ function autoscale(win: WindowResult) {
     S.offsets[i] = r.median;
     S.tight[i] = !isEegLike(c);
     S.scales[i] = S.tight[i] ? r.peak * 1.1 : r.spread;
-    if (!S.tight[i]) byUnit.set(c.unit, [...(byUnit.get(c.unit) ?? []), i]);
+    const key = unitKey(c.unit);
+    if (!S.tight[i]) byUnit.set(key, [...(byUnit.get(key) ?? []), i]);
   });
   for (const [unit, ids] of byUnit) {
     // A flat or missing row has no amplitude to contribute to the shared scale. A filter leaves rounding
@@ -464,7 +465,7 @@ function updateOffsets(win: WindowResult) {
 
 /* ---------------- labels and units ---------------- */
 const UNIT: Record<string, string> = { uV: '\u00b5V', UV: '\u00b5V', uv: '\u00b5V', mV: 'mV', mv: 'mV', V: 'V', degC: '\u00b0C', DegC: '\u00b0C', degc: '\u00b0C' };
-const unitOf = (u: string) => UNIT[u] ?? u;
+const unitOf = (u: string) => UNIT[unitKey(u)] ?? u;
 /** File labels as shown: trailing padding dots (PhysioNet motor imagery) trimmed; the title keeps the original. */
 const shown = (label: string) => label.replace(/\.+$/, '');
 
@@ -560,7 +561,7 @@ function updateLabelValues() {
     if (S.cursorX === null) {
       // Short rows have one value slot: it names the bar's scale on the first row of each run that shares one.
       const prev = win?.channels[i - 1];
-      const first = !prev || prev.unit !== c.unit || S.scales[i - 1] / S.gain !== S.scales[i] / S.gain;
+      const first = !prev || unitKey(prev.unit) !== unitKey(c.unit) || S.scales[i - 1] / S.gain !== S.scales[i] / S.gain;
       el.textContent = row.classList.contains('tall') || !first ? '' : scaleText;
       row.classList.remove('hot');
       return;

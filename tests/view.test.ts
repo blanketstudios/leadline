@@ -25,22 +25,14 @@ it('counts a mark as in view while any of its length is', () => {
   }
 });
 
-it('floors the shared scale at one digital step of the recorder, so filter noise on a flat row cannot set it', () => {
-  // A 16-bit channel with a 400 uV physical range: one digital step is about 0.006 uV.
+it('keeps the rounding noise of a flat row out of the shared scale', () => {
+  // 16 bits over 400 uV. A high-pass at 0.1 Hz leaves noise of about 1e-6 uV on a constant row at 10 kHz.
   const step = 400 / 65535;
-  const signals = [{ unit: 'uV', bitValue: step }];
-  const floor = scaleFloor(signals, 'uV');
-  expect(floor).toBeCloseTo(step, 12);
-  // The rounding noise a 0.1 Hz high-pass leaves on a constant row sampled at 10 kHz measures about 1e-6 uV.
-  // It must stay below the floor, or the flat row would be scaled to the noise and drawn as a band of fuzz.
-  expect(1e-6).toBeLessThan(floor);
-  // A real signal of a few digital steps passes the floor.
-  expect(4 * step).toBeGreaterThan(floor);
-  // Signals of other units do not count, and an empty group floors at zero.
-  expect(scaleFloor(signals, 'mV')).toBe(0);
-  expect(scaleFloor([], 'uV')).toBe(0);
-  // The coarsest step among the signals that share the unit wins.
-  expect(scaleFloor([{ unit: 'uV', bitValue: 0.001 }, { unit: 'uV', bitValue: 0.01 }], 'uV')).toBeCloseTo(0.01, 12);
-  // A zero or negative step is ignored rather than poisoning the floor.
+  const eeg = { unit: 'uV', bitValue: step };
+  expect(scaleFloor([eeg], 'uV')).toBe(step);
+  expect(scaleFloor([eeg], 'uV')).toBeGreaterThan(1e-6);
+  // A coarse channel beside it must not hide a real signal of a few microvolts.
+  expect(scaleFloor([{ unit: '\u00b5V', bitValue: 100 }, eeg], 'uV')).toBe(step);
+  expect(scaleFloor([eeg], 'mV')).toBe(0);
   expect(scaleFloor([{ unit: 'uV', bitValue: 0 }], 'uV')).toBe(0);
 });

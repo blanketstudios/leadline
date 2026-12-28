@@ -26,7 +26,7 @@ export interface SignalInfo {
   prefiltering: string;
   physicalMin: number;
   physicalMax: number;
-  /** Physical units per digital step, (pmax - pmin) / (dmax - dmin): one step of the recorder. */
+  /** Physical units in one digital step of the recorder. */
   bitValue: number;
 }
 
