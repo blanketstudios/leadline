@@ -485,3 +485,172 @@ it('shares one scale across the uV and micro-sign spellings of one unit', async 
   expect(v.state.scales[0]).toBeGreaterThanOrEqual(10);
   expect(v.state.scales[0]).toBeLessThanOrEqual(100);
 });
+
+it('keeps a mostly flat window provisional when a filter pre-echoes a later onset', async () => {
+  const v = await viewer();
+  // Default display filters (1 Hz high-pass). The zero-phase filter reads ahead into the onset at 20 s and
+  // leaves a pre-echo inside the flat first window (about a quarter of its columns carry amplitude), but the
+  // typical deviation - the median of |v - median| - stays at rounding noise, so the window is provisional:
+  // the shared scale is the placeholder 1, and paging to the signal fits it instead of keeping the pre-echo's.
+  v.get('span').value = '20';
+  v.get('span').dispatchEvent(new Event('change'));
+  const row = { unit: 'uV', spr: 64, pmin: -100, pmax: 100, dmin: -32768, dmax: 32767 };
+  const flat = Array.from({ length: 20 }, () => Array(64).fill(0));
+  const sine = (r: number) => Array.from({ length: 64 }, (_, i) => Math.round(16384 * Math.sin((2 * Math.PI * 8 * (r * 64 + i)) / 64)));
+  const signal = Array.from({ length: 20 }, (_, r) => sine(r + 20));
+  const data = synthBytes({
+    records: 40,
+    signals: [
+      { ...row, label: 'C3', records: [...flat, ...signal] },
+      { ...row, label: 'C4', records: [...flat, ...signal] },
+      { ...row, label: 'O1', records: [...flat, ...flat] },
+      { ...row, label: 'O2', records: [...flat, ...flat] },
+    ],
+  });
+  const input = v.get('file-input');
+  input.files = [new File([data.slice()], 'flat-then-signal.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  expect(v.state.scales).toEqual([1, 1, 1, 1]);
+  v.goTo(20);
+  await v.whenIdle();
+  expect(v.state.start).toBe(20);
+  const { scales } = v.state;
+  expect(scales[0]).toBeGreaterThanOrEqual(50);
+  expect(scales[0]).toBeLessThanOrEqual(100);
+  expect(scales).toEqual([scales[0], scales[0], scales[0], scales[0]]);
+});
+
+it('never moves a measured scale for an artifact on all rows, filters off and default', async () => {
+  for (const filtersOff of [true, false]) {
+    const v = await viewer();
+    if (filtersOff) {
+      for (const id of ['hp', 'lp', 'notch']) {
+        v.get(id).value = '0';
+        v.get(id).dispatchEvent(new Event('change'));
+      }
+    }
+    v.get('span').value = '20';
+    v.get('span').dispatchEvent(new Event('change'));
+    const row = { unit: 'uV', spr: 64, pmin: -1000, pmax: 1000, dmin: -32768, dmax: 32767 };
+    const sine = (amp: number, r: number) =>
+      Array.from({ length: 64 }, (_, i) => Math.round((amp / 2000) * 65535 * Math.sin((2 * Math.PI * 8 * (r * 64 + i)) / 64)));
+    const band = (amp: number, from: number) => Array.from({ length: 20 }, (_, r) => sine(amp, r + from));
+    const data = synthBytes({
+      records: 60,
+      signals: ['C3', 'C4', 'O1', 'O2'].map((label) => ({
+        ...row,
+        label,
+        records: [...band(50, 0), ...band(600, 20), ...band(5, 40)],
+      })),
+    });
+    const input = v.get('file-input');
+    input.files = [new File([data.slice()], 'artifact.edf')];
+    input.dispatchEvent(new Event('change'));
+    await v.whenIdle();
+    expect(v.state.scales).toEqual([100, 100, 100, 100]);
+    v.goTo(20);
+    await v.whenIdle();
+    expect(v.state.scales).toEqual([100, 100, 100, 100]);
+    v.goTo(40);
+    await v.whenIdle();
+    expect(v.state.scales).toEqual([100, 100, 100, 100]);
+  }
+});
+
+it('never moves a measured scale for an artifact on one row', async () => {
+  const v = await viewer();
+  for (const id of ['hp', 'lp', 'notch']) {
+    v.get(id).value = '0';
+    v.get(id).dispatchEvent(new Event('change'));
+  }
+  v.get('span').value = '20';
+  v.get('span').dispatchEvent(new Event('change'));
+  const row = { unit: 'uV', spr: 64, pmin: -1000, pmax: 1000, dmin: -32768, dmax: 32767 };
+  const sine = (amp: number, r: number) =>
+    Array.from({ length: 64 }, (_, i) => Math.round((amp / 2000) * 65535 * Math.sin((2 * Math.PI * 8 * (r * 64 + i)) / 64)));
+  const band = (amp: number, from: number) => Array.from({ length: 20 }, (_, r) => sine(amp, r + from));
+  const data = synthBytes({
+    records: 60,
+    signals: [
+      { ...row, label: 'C3', records: [...band(50, 0), ...band(600, 20), ...band(5, 40)] },
+      { ...row, label: 'C4', records: [...band(50, 0), ...band(50, 20), ...band(5, 40)] },
+    ],
+  });
+  const input = v.get('file-input');
+  input.files = [new File([data.slice()], 'artifact-one-row.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  expect(v.state.scales).toEqual([100, 100]);
+  v.goTo(20);
+  await v.whenIdle();
+  expect(v.state.scales).toEqual([100, 100]);
+  v.goTo(40);
+  await v.whenIdle();
+  expect(v.state.scales).toEqual([100, 100]);
+});
+
+it('refits a provisional scale on each page until a window measures: flat - signal - flat - signal', async () => {
+  const v = await viewer();
+  for (const id of ['hp', 'lp', 'notch']) {
+    v.get(id).value = '0';
+    v.get(id).dispatchEvent(new Event('change'));
+  }
+  v.get('span').value = '20';
+  v.get('span').dispatchEvent(new Event('change'));
+  const row = { unit: 'uV', spr: 64, pmin: -100, pmax: 100, dmin: -32768, dmax: 32767 };
+  const sine = (r: number) => Array.from({ length: 64 }, (_, i) => Math.round(16384 * Math.sin((2 * Math.PI * 8 * (r * 64 + i)) / 64)));
+  const flat = Array.from({ length: 20 }, () => Array(64).fill(0));
+  const signal = Array.from({ length: 20 }, (_, r) => sine(r + 20));
+  const signal2 = Array.from({ length: 20 }, (_, r) => sine(r + 60));
+  const data = synthBytes({
+    records: 80,
+    signals: [
+      { ...row, label: 'C3', records: [...flat, ...signal, ...flat, ...signal2] },
+      { ...row, label: 'C4', records: [...flat, ...signal, ...flat, ...signal2] },
+    ],
+  });
+  const input = v.get('file-input');
+  input.files = [new File([data.slice()], 'flat-signal-flat-signal.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  expect(v.state.scales).toEqual([1, 1]);
+  v.goTo(20);
+  await v.whenIdle();
+  expect(v.state.scales).toEqual([100, 100]);
+  v.goTo(40);
+  await v.whenIdle();
+  expect(v.state.scales).toEqual([100, 100]);
+  v.goTo(60);
+  await v.whenIdle();
+  expect(v.state.scales).toEqual([100, 100]);
+});
+
+it('measures a quiet but real signal on the first window and keeps it', async () => {
+  const v = await viewer();
+  for (const id of ['hp', 'lp', 'notch']) {
+    v.get(id).value = '0';
+    v.get(id).dispatchEvent(new Event('change'));
+  }
+  v.get('span').value = '20';
+  v.get('span').dispatchEvent(new Event('change'));
+  const row = { unit: 'uV', spr: 64, pmin: -100, pmax: 100, dmin: -32768, dmax: 32767 };
+  const sine = (r: number) => Array.from({ length: 64 }, (_, i) => Math.round(983 * Math.sin((2 * Math.PI * 8 * (r * 64 + i)) / 64)));
+  const quiet = Array.from({ length: 20 }, (_, r) => sine(r));
+  const flat = Array.from({ length: 20 }, () => Array(64).fill(0));
+  const data = synthBytes({
+    records: 40,
+    signals: [
+      { ...row, label: 'C3', records: [...quiet, ...flat] },
+      { ...row, label: 'C4', records: [...quiet, ...flat] },
+    ],
+  });
+  const input = v.get('file-input');
+  input.files = [new File([data.slice()], 'quiet.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  expect(v.state.scales).toEqual([5, 5]);
+  v.goTo(20);
+  await v.whenIdle();
+  expect(v.state.scales).toEqual([5, 5]);
+});

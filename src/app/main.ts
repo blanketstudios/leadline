@@ -408,7 +408,7 @@ function robust(c: WindowResult['channels'][number]) {
   } else {
     for (const v of c.data) if (!Number.isNaN(v)) mids.push(v);
   }
-  if (mids.length === 0) return { median: 0, spread: 0, peak: 1 };
+  if (mids.length === 0) return { median: 0, spread: 0, typical: 0, peak: 1 };
   mids.sort((a, b) => a - b);
   const median = mids[Math.floor(mids.length / 2)];
   if (c.mode === 'minmax') {
@@ -423,7 +423,10 @@ function robust(c: WindowResult['channels'][number]) {
   amps.sort((a, b) => a - b);
   const peak = amps[amps.length - 1];
   const spread = amps[Math.floor(amps.length * 0.98)] || peak;
-  return { median, spread, peak: peak || 1 };
+  // The typical deviation is the median of |v - median|, not a high percentile: a few samples of filter
+  // pre-echo or of one artifact must not mark a window that is flat for the most part as measured.
+  const typical = amps[Math.floor(amps.length / 2)];
+  return { median, spread, typical, peak: peak || 1 };
 }
 
 function nice(v: number) {
@@ -437,15 +440,15 @@ function autoscale(win: WindowResult) {
   S.offsets = [];
   S.tight = [];
   S.unmeasured.clear();
-  const spreads = win.channels.map((c, i) => {
+  const stats = win.channels.map((c, i) => {
     const r = robust(c);
     S.offsets[i] = r.median;
     S.tight[i] = !isEegLike(c);
     if (S.tight[i]) S.scales[i] = r.peak * 1.1;
     else S.unmeasured.add(unitKey(c.unit));
-    return r.spread;
+    return r;
   });
-  shareScales(win, spreads);
+  shareScales(win, stats);
   S.rescale = false;
 }
 
@@ -453,26 +456,31 @@ function autoscale(win: WindowResult) {
  * Channels that share a unit and look like EEG share one scale, so their amplitudes stay comparable. A unit with
  * nothing but flat or missing rows in this window gets 1 for now and waits for the first window that shows a signal.
  */
-function shareScales(win: WindowResult, spreads: number[]) {
+function shareScales(win: WindowResult, stats: ReturnType<typeof robust>[]) {
   for (const unit of S.unmeasured) {
     const ids = win.channels.flatMap((c, i) => (!S.tight[i] && unitKey(c.unit) === unit ? [i] : []));
-    // A flat row has no amplitude to contribute, only what the filters leave on it.
-    const s = ids.map((i) => spreads[i]).filter((v, k) => v > win.channels[ids[k]].noise).sort((a, b) => a - b);
+    // A row counts as measured only when its typical deviation rises above the rounding noise its own filters
+    // can leave; the fit itself keeps the high percentile of the rows that measured.
+    const s = ids
+      .map((i) => stats[i].spread)
+      .filter((v, k) => stats[ids[k]].typical > win.channels[ids[k]].noise)
+      .sort((a, b) => a - b);
     if (s.length) S.unmeasured.delete(unit);
     const shared = s.length ? nice(s[Math.floor(s.length / 2)]) : 1;
     for (const i of ids) S.scales[i] = shared;
   }
 }
 
-/** Re-centres every channel on the new window; slow non-EEG channels are also re-fitted to their row. */
+/** Re-centres every channel on the new window; slow non-EEG channels are also re-fitted to their row,
+ *  and units still unmeasured are fitted again, so a provisional scale follows the first real signal. */
 function updateOffsets(win: WindowResult) {
-  const spreads = win.channels.map((c, i) => {
+  const stats = win.channels.map((c, i) => {
     const r = robust(c);
     S.offsets[i] = r.median;
     if (S.tight[i]) S.scales[i] = r.peak * 1.1;
-    return r.spread;
+    return r;
   });
-  shareScales(win, spreads);
+  shareScales(win, stats);
 }
 
 /* ---------------- labels and units ---------------- */

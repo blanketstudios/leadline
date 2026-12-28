@@ -367,6 +367,51 @@ try {
     scales.length === 2 && scales[0] === scales[1] && Boolean(labels[0]) && labels[1] === '',
     `${scales.join(', ')} | ${labels.join(', ')}`);
   await scalePage.close();
+
+  // A provisional scale is refitted on the page that first shows signal, and the row label shows the new value.
+  const flatThenSignal = () => {
+    const f = (v, w) => String(v).padEnd(w, ' ');
+    const ns = 2;
+    const spr = 64;
+    const records = 40;
+    const two = (get, w) => [0, 1].map((i) => f(get(i), w)).join('');
+    const head =
+      f(0, 8) + f('X X X X', 80) + f('X X', 80) + '01.01.2000.00.00' + f(256 * (ns + 1), 8) + f('', 44) + f(records, 8) + f(1, 8) + f(ns, 4) +
+      two((i) => ['EEG C3', 'EEG C4'][i], 16) + two(() => '', 80) + two(() => 'uV', 8) + two(() => -100, 8) + two(() => 100, 8) +
+      two(() => -32768, 8) + two(() => 32767, 8) + two(() => '', 80) + two(() => spr, 8) + two(() => '', 32);
+    const parts = [Buffer.from(head, 'latin1')];
+    for (let r = 0; r < records; r++) {
+      const rec = Buffer.alloc(2 * spr * ns);
+      for (let i = 0; i < ns; i++)
+        for (let k = 0; k < spr; k++) {
+          const v = r < 20 ? 0 : Math.round(16384 * Math.sin((2 * Math.PI * 8 * (r * spr + k)) / spr));
+          rec.writeInt16LE(v, 2 * (i * spr + k));
+        }
+      parts.push(rec);
+    }
+    return Buffer.concat(parts);
+  };
+  const refitPage = await newPage({ width: 1440, height: 900 });
+  await refitPage.selectOption('#span', '20');
+  await refitPage.setInputFiles('#file-input', { name: 'flat-then-signal.edf', mimeType: 'application/octet-stream', buffer: flatThenSignal() });
+  await ready(refitPage);
+  await settle(refitPage);
+  const readScale = () =>
+    refitPage.evaluate(() => {
+      const row = document.querySelector('#labels .row-label');
+      return { scale: window.__leadline.state.scales[0], text: row ? row.querySelector('.scale').textContent : '' };
+    });
+  const beforeRefit = await readScale();
+  await refitPage.evaluate(() => window.__leadline.goTo(20));
+  await refitPage.waitForFunction(() => window.__leadline.state.start === 20 && window.__leadline.ready, null, { timeout: 20000 });
+  await settle(refitPage);
+  const afterRefit = await readScale();
+  check(
+    'a provisional scale is refitted on the first page with signal and the label shows the new value',
+    beforeRefit.scale === 1 && afterRefit.scale > 1 && afterRefit.text.includes(String(afterRefit.scale)) && beforeRefit.text !== afterRefit.text,
+    `${JSON.stringify(beforeRefit)} -> ${JSON.stringify(afterRefit)}`,
+  );
+  await refitPage.close();
   const cut = Buffer.from(motorBytes.subarray(0, Math.floor(motorBytes.length * 0.6)));
   await page.setInputFiles('#file-input', { name: 'cut-short.edf', mimeType: 'application/octet-stream', buffer: cut });
   await page.waitForFunction(() => /ends early/.test(document.getElementById('busy').textContent), null, { timeout: 20000 });
