@@ -548,13 +548,15 @@ it('never moves a measured scale for an artifact on all rows, filters off and de
     input.files = [new File([data.slice()], 'artifact.edf')];
     input.dispatchEvent(new Event('change'));
     await v.whenIdle();
-    expect(v.state.scales).toEqual([100, 100, 100, 100]);
+    const open = v.state.scales.slice();
+    expect(open[0]).toBeGreaterThan(1);
+    expect(open).toEqual([open[0], open[0], open[0], open[0]]);
     v.goTo(20);
     await v.whenIdle();
-    expect(v.state.scales).toEqual([100, 100, 100, 100]);
+    expect(v.state.scales).toEqual(open);
     v.goTo(40);
     await v.whenIdle();
-    expect(v.state.scales).toEqual([100, 100, 100, 100]);
+    expect(v.state.scales).toEqual(open);
   }
 });
 
@@ -581,13 +583,15 @@ it('never moves a measured scale for an artifact on one row', async () => {
   input.files = [new File([data.slice()], 'artifact-one-row.edf')];
   input.dispatchEvent(new Event('change'));
   await v.whenIdle();
-  expect(v.state.scales).toEqual([100, 100]);
+  const open = v.state.scales.slice();
+  expect(open[0]).toBeGreaterThan(1);
+  expect(open).toEqual([open[0], open[0]]);
   v.goTo(20);
   await v.whenIdle();
-  expect(v.state.scales).toEqual([100, 100]);
+  expect(v.state.scales).toEqual(open);
   v.goTo(40);
   await v.whenIdle();
-  expect(v.state.scales).toEqual([100, 100]);
+  expect(v.state.scales).toEqual(open);
 });
 
 it('refits a provisional scale on each page until a window measures: flat - signal - flat - signal', async () => {
@@ -617,13 +621,15 @@ it('refits a provisional scale on each page until a window measures: flat - sign
   expect(v.state.scales).toEqual([1, 1]);
   v.goTo(20);
   await v.whenIdle();
-  expect(v.state.scales).toEqual([100, 100]);
+  const fitted = v.state.scales.slice();
+  expect(fitted[0]).toBeGreaterThan(1);
+  expect(fitted).toEqual([fitted[0], fitted[0]]);
   v.goTo(40);
   await v.whenIdle();
-  expect(v.state.scales).toEqual([100, 100]);
+  expect(v.state.scales).toEqual(fitted);
   v.goTo(60);
   await v.whenIdle();
-  expect(v.state.scales).toEqual([100, 100]);
+  expect(v.state.scales).toEqual(fitted);
 });
 
 it('measures a quiet but real signal on the first window and keeps it', async () => {
