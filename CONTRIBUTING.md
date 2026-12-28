@@ -21,7 +21,7 @@ npm run build
 npm test
 ```
 
-This runs the unit tests with vitest (243 tests). Some tests need downloaded reference data; without it, run `LEADLINE_ALLOW_MISSING_DATA=1 npm test` to run only the tests that need no downloaded files. On a clean GitHub Linux runner the suite takes about 4 seconds; on Windows about 5 seconds.
+This runs the unit tests with vitest. Some tests need downloaded reference data; without it, run `LEADLINE_ALLOW_MISSING_DATA=1 npm test` to run only the tests that need no downloaded files. On a clean GitHub Linux runner the suite takes about 4 seconds; on Windows about 5 seconds.
 
 The browser tests (`node tests/browser/run-harness.mjs` and `node tests/browser/app-e2e.mjs`) need Google Chrome installed and are not part of `npm test`.
 
