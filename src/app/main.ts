@@ -40,7 +40,7 @@ interface State {
   specImage: HTMLCanvasElement | null;
   cursorX: number | null;
   rescale: boolean;
-  /** Units whose shared scale is still a placeholder, because no window showed a signal yet. */
+  /** Units whose shared scale is not settled, because no window showed a steady signal yet. */
   unmeasured: Set<string>;
   showStageMarks: boolean;
   requestBaseline: number;
@@ -408,7 +408,7 @@ function robust(c: WindowResult['channels'][number]) {
   } else {
     for (const v of c.data) if (!Number.isNaN(v)) mids.push(v);
   }
-  if (mids.length === 0) return { median: 0, spread: 0, peak: 1 };
+  if (mids.length === 0) return { median: 0, spread: 0, typical: 0, peak: 1 };
   mids.sort((a, b) => a - b);
   const median = mids[Math.floor(mids.length / 2)];
   if (c.mode === 'minmax') {
@@ -423,7 +423,8 @@ function robust(c: WindowResult['channels'][number]) {
   amps.sort((a, b) => a - b);
   const peak = amps[amps.length - 1];
   const spread = amps[Math.floor(amps.length * 0.98)] || peak;
-  return { median, spread, peak: peak || 1 };
+  const typical = amps[Math.floor(amps.length / 2)];
+  return { median, spread, typical, peak: peak || 1 };
 }
 
 function nice(v: number) {
@@ -437,28 +438,32 @@ function autoscale(win: WindowResult) {
   S.offsets = [];
   S.tight = [];
   S.unmeasured.clear();
-  const spreads = win.channels.map((c, i) => {
+  const stats = win.channels.map((c, i) => {
     const r = robust(c);
     S.offsets[i] = r.median;
     S.tight[i] = !isEegLike(c);
     if (S.tight[i]) S.scales[i] = r.peak * 1.1;
     else S.unmeasured.add(unitKey(c.unit));
-    return r.spread;
+    return r;
   });
-  shareScales(win, spreads);
+  shareScales(win, stats);
   S.rescale = false;
 }
 
 /**
- * Channels that share a unit and look like EEG share one scale, so their amplitudes stay comparable. A unit with
- * nothing but flat or missing rows in this window gets 1 for now and waits for the first window that shows a signal.
+ * Channels that share a unit and look like EEG share one scale, so their amplitudes stay comparable. The scale of
+ * a unit is settled by the first window in which one of its rows shows a signal most of the time. Until then it
+ * follows the little there is (the start of a signal, or what the filters spread ahead of it), or is 1.
  */
-function shareScales(win: WindowResult, spreads: number[]) {
+function shareScales(win: WindowResult, stats: ReturnType<typeof robust>[]) {
   for (const unit of S.unmeasured) {
     const ids = win.channels.flatMap((c, i) => (!S.tight[i] && unitKey(c.unit) === unit ? [i] : []));
     // A flat row has no amplitude to contribute, only what the filters leave on it.
-    const s = ids.map((i) => spreads[i]).filter((v, k) => v > win.channels[ids[k]].noise).sort((a, b) => a - b);
-    if (s.length) S.unmeasured.delete(unit);
+    const steady = ids.filter((i) => stats[i].typical > win.channels[i].noise);
+    if (steady.length) S.unmeasured.delete(unit);
+    const s = (steady.length ? steady : ids.filter((i) => stats[i].spread > win.channels[i].noise))
+      .map((i) => stats[i].spread)
+      .sort((a, b) => a - b);
     const shared = s.length ? nice(s[Math.floor(s.length / 2)]) : 1;
     for (const i of ids) S.scales[i] = shared;
   }
@@ -466,13 +471,13 @@ function shareScales(win: WindowResult, spreads: number[]) {
 
 /** Re-centres every channel on the new window; slow non-EEG channels are also re-fitted to their row. */
 function updateOffsets(win: WindowResult) {
-  const spreads = win.channels.map((c, i) => {
+  const stats = win.channels.map((c, i) => {
     const r = robust(c);
     S.offsets[i] = r.median;
     if (S.tight[i]) S.scales[i] = r.peak * 1.1;
-    return r.spread;
+    return r;
   });
-  shareScales(win, spreads);
+  shareScales(win, stats);
 }
 
 /* ---------------- labels and units ---------------- */
