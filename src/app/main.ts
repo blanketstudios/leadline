@@ -40,6 +40,8 @@ interface State {
   specImage: HTMLCanvasElement | null;
   cursorX: number | null;
   rescale: boolean;
+  /** Units whose shared scale is still a placeholder, because no window showed a signal yet. */
+  unmeasured: Set<string>;
   showStageMarks: boolean;
   requestBaseline: number;
   /** Bumped whenever the montage or filters change; a window asked for under an older value is dropped. */
@@ -67,6 +69,7 @@ const S: State = {
   specImage: null,
   cursorX: null,
   rescale: true,
+  unmeasured: new Set(),
   showStageMarks: false,
   requestBaseline: 0,
   settingsGen: 0,
@@ -361,9 +364,7 @@ async function pump() {
     if (gen === S.settingsGen && (ticket === wanted || (start === S.start && span === S.span))) {
       S.win = win;
       if (S.rescale) autoscale(win);
-      // A window paged into view fits its rows again when one of its EEG amplitudes has outgrown the
-      // scale in use; updateOffsets says so. Anything else only re-centres, so steady paging is stable.
-      else if (updateOffsets(win)) autoscale(win);
+      else updateOffsets(win);
       served = ticket;
       announceSkipped(win, gen);
       draw();
@@ -435,47 +436,43 @@ function autoscale(win: WindowResult) {
   S.scales = [];
   S.offsets = [];
   S.tight = [];
-  // Channels that share a unit and look like EEG share one scale, so their amplitudes stay comparable.
-  const byUnit = new Map<string, number[]>();
-  win.channels.forEach((c, i) => {
+  S.unmeasured.clear();
+  const spreads = win.channels.map((c, i) => {
     const r = robust(c);
     S.offsets[i] = r.median;
     S.tight[i] = !isEegLike(c);
-    S.scales[i] = S.tight[i] ? r.peak * 1.1 : r.spread;
-    const key = unitKey(c.unit);
-    if (!S.tight[i]) byUnit.set(key, [...(byUnit.get(key) ?? []), i]);
+    if (S.tight[i]) S.scales[i] = r.peak * 1.1;
+    else S.unmeasured.add(unitKey(c.unit));
+    return r.spread;
   });
-  let fallback = false;
-  for (const [unit, ids] of byUnit) {
-    // A flat or missing row has no amplitude to contribute to the shared scale. A filter leaves rounding
-    // noise of a flat row that is not zero, far below one step of the recorder.
-    const ranges = (S.info?.signals ?? []).filter((c) => unitKey(c.unit) === unit).map((c) => Math.abs(c.physicalMax - c.physicalMin));
-    const floor = Math.max(0, ...ranges) * 1e-9;
-    const s = ids.map((i) => S.scales[i]).filter((v) => v > floor).sort((a, b) => a - b);
-    if (s.length === 0) fallback = true;
+  shareScales(win, spreads);
+  S.rescale = false;
+}
+
+/**
+ * Channels that share a unit and look like EEG share one scale, so their amplitudes stay comparable. A unit with
+ * nothing but flat or missing rows in this window gets 1 for now and waits for the first window that shows a signal.
+ */
+function shareScales(win: WindowResult, spreads: number[]) {
+  for (const unit of S.unmeasured) {
+    const ids = win.channels.flatMap((c, i) => (!S.tight[i] && unitKey(c.unit) === unit ? [i] : []));
+    // A flat row has no amplitude to contribute, only what the filters leave on it.
+    const s = ids.map((i) => spreads[i]).filter((v, k) => v > win.channels[ids[k]].noise).sort((a, b) => a - b);
+    if (s.length) S.unmeasured.delete(unit);
     const shared = s.length ? nice(s[Math.floor(s.length / 2)]) : 1;
     for (const i of ids) S.scales[i] = shared;
   }
-  // A shared scale of 1 is a placeholder, not a measurement. While some group had no amplitude to
-  // measure, keep asking for a rescale, so the next window fits its own signal instead of drawing it
-  // against the placeholder; once every group measured, paging keeps the scales (updateOffsets).
-  S.rescale = fallback;
 }
 
-/** Re-centres every channel on the new window; slow non-EEG channels are also re-fitted to their row.
- *  Returns true when an EEG row's measured spread has outgrown the scale in use by more than four
- *  times, far past the renderer's clip reach of 1.6, where the waves would be drawn out of their rows
- *  and cut flat until some setting asked for a rescale. Steady paging stays near 1 and a flat window
- *  never trips it, so ordinary scrolling does not make the picture jump. */
+/** Re-centres every channel on the new window; slow non-EEG channels are also re-fitted to their row. */
 function updateOffsets(win: WindowResult) {
-  let outgrown = false;
-  win.channels.forEach((c, i) => {
+  const spreads = win.channels.map((c, i) => {
     const r = robust(c);
     S.offsets[i] = r.median;
     if (S.tight[i]) S.scales[i] = r.peak * 1.1;
-    else if (r.spread > (S.scales[i] || 1) * 4) outgrown = true;
+    return r.spread;
   });
-  return outgrown;
+  shareScales(win, spreads);
 }
 
 /* ---------------- labels and units ---------------- */

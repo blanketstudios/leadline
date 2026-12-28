@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { decimateMinMax } from '../src/core/dsp/decimate';
 import { fft } from '../src/core/dsp/fft';
-import { applyChain, butter, designChain, iirnotch, settleSamples, sosfiltfilt } from '../src/core/dsp/iir';
+import { applyChain, butter, designChain, iirnotch, roundingNoise, settleSamples, sosfiltfilt } from '../src/core/dsp/iir';
 import { spectrogram } from '../src/core/dsp/spectrogram';
 import { EdfRecording } from '../src/core/edf/recording';
 import { DATA, fileSource, hasFilterGolden } from './helpers';
@@ -158,3 +158,25 @@ function resp(sos: Float64Array, w: number): number {
   }
   return Math.hypot(re, im);
 }
+
+it('leaves less noise on a constant row than roundingNoise says, and that is far below a step of the recorder', () => {
+  for (const fs of [100, 256, 2000, 20000]) {
+    for (const highpass of [0, 0.1, 1, 5]) {
+      for (const lowpass of [0, 15]) {
+        for (const notch of [0, fs > 100 ? 50 : 0]) {
+          const f = { highpass, lowpass, notch, order: 2, notchQ: 30 };
+          const { stages } = designChain(f, fs);
+          if (!stages.length) continue;
+          for (const value of [399.9, -731.37]) {
+            const y = Float64Array.from(applyChain(stages, new Float64Array(fs * 4).fill(value))).sort();
+            const median = y[y.length >> 1];
+            const spread = Math.max(y[y.length - 1] - median, median - y[0]);
+            expect(spread, JSON.stringify({ fs, ...f, value })).toBeLessThanOrEqual(roundingNoise(f, fs) * Math.abs(value));
+          }
+        }
+      }
+    }
+  }
+  // 16 bits over +/-400 uV, the page's lowest high-pass, 2 kHz: a hundredth of a step and less.
+  expect(roundingNoise({ highpass: 0.1, lowpass: 0, notch: 0, order: 2, notchQ: 30 }, 2000) * 400).toBeLessThan(800 / 65535 / 100);
+});

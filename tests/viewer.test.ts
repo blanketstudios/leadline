@@ -57,7 +57,7 @@ async function viewer() {
   const api = (window as unknown as { __leadline: {
     eeg: EngineClient; whenIdle(): Promise<void>; openSample(key: string): Promise<void>;
     goTo(t: number): void;
-    state: { scales: number[]; info: RecordingInfo; spec: SpectrogramTile | null; specImage: HTMLCanvasElement | null; start: number };
+    state: { scales: number[]; info: RecordingInfo; spec: SpectrogramTile | null; specImage: HTMLCanvasElement | null; start: number; channels: { label: string }[] };
   } }).__leadline;
   let engine: Engine;
   Object.assign(api.eeg, {
@@ -312,21 +312,74 @@ it('counts only scored sleep epochs in the file facts', async () => {
   expect(facts[facts.indexOf('Sleep stages') + 1]).toBe('2 scored epochs (1 more outside the recording), AASM stages');
 });
 
+it('draws a constant row as flat at a high sample rate, and a signal of one step beside a coarse channel as a signal', async () => {
+  const v = await viewer();
+  const open = async (name: string, signals: Parameters<typeof synthBytes>[0]['signals']) => {
+    const input = v.get('file-input');
+    input.files = [new File([synthBytes({ records: 12, signals }).slice()], name)];
+    input.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(v.state.info?.fileName).toBe(name));
+    await v.whenIdle();
+  };
+  const row = { unit: 'uV', dmin: -32768, dmax: 32767 };
+  const twelve = (record: number[]) => Array.from({ length: 12 }, () => record);
+  v.get('hp').value = '0.1';
+  v.get('hp').dispatchEvent(new Event('change'));
+  await open('flat.edf', [{ ...row, label: 'C3', spr: 20000, pmin: -400, pmax: 400, records: twelve(Array(20000).fill(32000)) }]);
+  expect(v.state.scales).toEqual([1]);
+  // One step of C3 is 0.098 uV. The other channel has a thousand times the range and is constant.
+  const step = Array.from({ length: 256 }, (_, i) => Math.round(Math.sin((2 * Math.PI * 8 * i) / 256)));
+  await open('small.edf', [
+    { ...row, label: 'C3', spr: 256, pmin: -3200, pmax: 3200, records: twelve(step) },
+    { ...row, label: 'C4', spr: 20000, pmin: -3.2e6, pmax: 3.2e6, records: twelve(Array(20000).fill(1000)) },
+  ]);
+  expect(v.state.scales[0]).toBeGreaterThan(0.05);
+  expect(v.state.scales[0]).toBeLessThan(0.5);
+});
+
+it('keeps real microvolt rows in the shared scale beside a coarse channel of the same unit', async () => {
+  const v = await viewer();
+  // One channel with a +/-1,000,000 uV range in 16 bits (one digital step is about 30.5 uV) next to EEG
+  // rows whose real spread is 10 to 25 uV, all in uV. A floor taken from the coarsest step of the unit
+  // swallows every real row and drops the shared scale to the placeholder 1; each row must instead be
+  // compared with the rounding noise its own filters can leave.
+  const row = { unit: 'uV', dmin: -32768, dmax: 32767 };
+  const wave = (microvolts: number) => {
+    const digital = Math.round((microvolts * 65535) / 200);
+    return Array.from({ length: 64 }, (_, i) => Math.round(digital * Math.sin((2 * Math.PI * 8 * i) / 64)));
+  };
+  const data = synthBytes({ records: 12, signals: [
+    { ...row, label: 'C3', spr: 64, pmin: -1000000, pmax: 1000000, records: Array.from({ length: 12 }, () => Array(64).fill(0)) },
+    { ...row, label: 'C4', spr: 64, pmin: -100, pmax: 100, records: Array.from({ length: 12 }, () => wave(10)) },
+    { ...row, label: 'O1', spr: 64, pmin: -100, pmax: 100, records: Array.from({ length: 12 }, () => wave(25)) },
+    { ...row, label: 'O2', spr: 64, pmin: -100, pmax: 100, records: Array.from({ length: 12 }, () => wave(15)) },
+  ] });
+  const input = v.get('file-input');
+  input.files = [new File([data.slice()], 'mixed.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  // The real rows measure 10 to 25 uV, so the shared scale follows them (nice(15) = 20); it must not
+  // collapse to 1 because the coarse channel's step is about 30.5 uV.
+  expect(v.state.scales.length).toBe(4);
+  expect(v.state.scales[0]).toBeGreaterThanOrEqual(10);
+  expect(v.state.scales[0]).toBeLessThanOrEqual(50);
+  expect(v.state.scales).toEqual([v.state.scales[0], v.state.scales[0], v.state.scales[0], v.state.scales[0]]);
+});
+
 it('pages from a flat first window to signal and the shared scale follows the signal', async () => {
   const v = await viewer();
-  // A 20 s window so the first window is exactly the flat half of the file, and display filters off so a
-  // flat row is exactly flat: with nothing to measure, the shared scale falls back to 1.
+  // Display filters off, so a flat row is exactly flat and its spread is exactly 0: with no row above the
+  // rounding noise of its own filters the shared scale is the placeholder 1 until a window measures something.
   for (const id of ['hp', 'lp', 'notch']) {
     v.get(id).value = '0';
     v.get(id).dispatchEvent(new Event('change'));
   }
   v.get('span').value = '20';
   v.get('span').dispatchEvent(new Event('change'));
-  // 40 s, four EEG rows in microvolts: 20 s flat on every row, then a 50 uV sine on the first two rows.
   const row = { unit: 'uV', spr: 64, pmin: -100, pmax: 100, dmin: -32768, dmax: 32767 };
   const flat = Array.from({ length: 20 }, () => Array(64).fill(0));
-  const sine = (r: number) => Array.from({ length: 64 }, (_, i) => Math.round(16384 * Math.sin((2 * Math.PI * 8 * (r * 64 + i)) / 64)));
-  const signal = Array.from({ length: 20 }, (_, r) => sine(r + 20));
+  const wave = Array.from({ length: 64 }, (_, i) => Math.round(16384 * Math.sin((2 * Math.PI * 8 * i) / 64)));
+  const signal = Array.from({ length: 20 }, () => wave);
   const data = synthBytes({ records: 40, signals: [
     { ...row, label: 'C3', records: [...flat, ...signal] },
     { ...row, label: 'C4', records: [...flat, ...signal] },
@@ -337,11 +390,8 @@ it('pages from a flat first window to signal and the shared scale follows the si
   input.files = [new File([data.slice()], 'flat-then-signal.edf')];
   input.dispatchEvent(new Event('change'));
   await v.whenIdle();
-  // The first window is flat on every row, so the shared scale falls back to 1 for lack of an amplitude.
   expect(v.state.start).toBe(0);
   expect(v.state.scales).toEqual([1, 1, 1, 1]);
-  // Page forward to the signal. The window reply must ask for a rescale while no row had an amplitude to
-  // measure, so the shared scale follows the 50 uV sine instead of staying at the fallback of 1.
   v.goTo(20);
   await v.whenIdle();
   expect(v.state.start).toBe(20);
@@ -351,36 +401,87 @@ it('pages from a flat first window to signal and the shared scale follows the si
   expect(scales).toEqual([scales[0], scales[0], scales[0], scales[0]]);
 });
 
-it('pages from a flat first window to signal under the default display filters and the scale follows', async () => {
+it('keeps a measured scale while the rows of another unit stay flat', async () => {
   const v = await viewer();
-  // The same recording with the filters a plain EEG file opens with (1 Hz high-pass, 70 Hz low-pass). The
-  // zero-phase filter leaves a small pre-echo of the onset inside the flat first window, so the shared scale
-  // measures that instead of falling back to 1; either way it sits far below the 50 uV signal, and paging
-  // must fit the scale to the signal rather than keep the flat window's.
   v.get('span').value = '20';
   v.get('span').dispatchEvent(new Event('change'));
-  const row = { unit: 'uV', spr: 64, pmin: -100, pmax: 100, dmin: -32768, dmax: 32767 };
-  const flat = Array.from({ length: 20 }, () => Array(64).fill(0));
-  const sine = (r: number) => Array.from({ length: 64 }, (_, i) => Math.round(16384 * Math.sin((2 * Math.PI * 8 * (r * 64 + i)) / 64)));
-  const signal = Array.from({ length: 20 }, (_, r) => sine(r + 20));
+  const row = { spr: 64, dmin: -32768, dmax: 32767 };
+  const flat = Array.from({ length: 40 }, () => Array(64).fill(0));
+  const wave = (size: number) => Array.from({ length: 64 }, (_, i) => Math.round(size * Math.sin((2 * Math.PI * 8 * i) / 64)));
+  // Ten times the amplitude in the second half. The millivolt rows never show a signal.
+  const signal = Array.from({ length: 40 }, (_, k) => wave(k < 20 ? 2600 : 26000));
   const data = synthBytes({ records: 40, signals: [
-    { ...row, label: 'C3', records: [...flat, ...signal] },
-    { ...row, label: 'C4', records: [...flat, ...signal] },
-    { ...row, label: 'O1', records: [...flat, ...flat] },
-    { ...row, label: 'O2', records: [...flat, ...flat] },
+    { ...row, unit: 'uV', pmin: -100, pmax: 100, label: 'C3', records: signal },
+    { ...row, unit: 'uV', pmin: -100, pmax: 100, label: 'C4', records: signal },
+    { ...row, unit: 'mV', pmin: -1, pmax: 1, label: 'O1', records: flat },
+    { ...row, unit: 'mV', pmin: -1, pmax: 1, label: 'O2', records: flat },
   ] });
   const input = v.get('file-input');
-  input.files = [new File([data.slice()], 'flat-then-signal.edf')];
+  input.files = [new File([data.slice()], 'two-units.edf')];
   input.dispatchEvent(new Event('change'));
   await v.whenIdle();
-  const first = v.state.scales;
-  expect(first).toEqual([first[0], first[0], first[0], first[0]]);
-  expect(first[0]).toBeLessThan(50);
+  expect(v.state.scales).toEqual([10, 10, 1, 1]);
   v.goTo(20);
   await v.whenIdle();
   expect(v.state.start).toBe(20);
-  const { scales } = v.state;
-  expect(scales[0]).toBeGreaterThanOrEqual(50);
-  expect(scales[0]).toBeLessThanOrEqual(100);
-  expect(scales).toEqual([scales[0], scales[0], scales[0], scales[0]]);
+  expect(v.state.scales).toEqual([10, 10, 1, 1]);
+});
+
+it('compares a derived row with the noise of its own filters when its two inputs have different steps', async () => {
+  const v = await viewer();
+  // F3 is a fine channel (+/-100 uV, one step about 0.003 uV) carrying a 20 uV sine; C3 is coarse
+  // (+/-1,000,000 uV, one step about 30.5 uV) and constant. In the bipolar montage the row F3-C3 derives
+  // from both inputs: the rounding noise of its own filters scales with the derived data, not with the
+  // coarse input's step, so the 20 uV signal must set the scale instead of falling under a unit-wide floor.
+  const row = { unit: 'uV', dmin: -32768, dmax: 32767, spr: 64 };
+  const wave = Array.from({ length: 64 }, (_, i) => Math.round(6554 * Math.sin((2 * Math.PI * 8 * i) / 64)));
+  const data = synthBytes({ records: 12, signals: [
+    { ...row, label: 'F3', pmin: -100, pmax: 100, records: Array.from({ length: 12 }, () => wave) },
+    { ...row, label: 'C3', pmin: -1000000, pmax: 1000000, records: Array.from({ length: 12 }, () => Array(64).fill(1000)) },
+  ] });
+  const input = v.get('file-input');
+  input.files = [new File([data.slice()], 'derived.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  v.get('montage').value = 'bipolar';
+  v.get('montage').dispatchEvent(new Event('change'));
+  // applyMontage is async, so whenIdle alone would see the previous window still idle and return before the
+  // new window is even asked for: wait for the channel list to become the one bipolar row first.
+  await vi.waitFor(() => expect(v.state.channels.length).toBe(1), { timeout: 5000 });
+  await v.whenIdle();
+  // One bipolar row, F3-C3: the 20 uV sine rides on the coarse channel's constant, and the shared scale
+  // follows the sine (nice(20) = 20) instead of collapsing to 1 under the coarse input's 30.5 uV step.
+  expect(v.state.scales.length).toBe(1);
+  expect(v.state.scales[0]).toBeGreaterThanOrEqual(10);
+  expect(v.state.scales[0]).toBeLessThanOrEqual(50);
+});
+
+it('shares one scale across the uV and micro-sign spellings of one unit', async () => {
+  const v = await viewer();
+  // Two EEG rows in one physical unit spelled two ways: C3 in uV with a 10 uV sine, C4 in the micro-sign
+  // spelling with a 30 uV sine. The header reader decodes fields as latin-1, so the micro sign travels as
+  // byte 0xB5; synthBytes encodes UTF-8, so that byte is patched in after building. Grouped by exact string
+  // the rows would take scales 10 and 50; compared through unitKey they are one group and share one scale.
+  const row = { spr: 64, pmin: -100, pmax: 100, dmin: -32768, dmax: 32767 };
+  const wave = (microvolts: number) => {
+    const digital = Math.round((microvolts * 65535) / 200);
+    return Array.from({ length: 64 }, (_, i) => Math.round(digital * Math.sin((2 * Math.PI * 8 * i) / 64)));
+  };
+  const signals = [
+    { ...row, label: 'C3', unit: 'uV', records: Array.from({ length: 12 }, () => wave(10)) },
+    { ...row, label: 'C4', unit: 'uV', records: Array.from({ length: 12 }, () => wave(30)) },
+  ];
+  const data = synthBytes({ records: 12, signals });
+  // The 8-byte unit field of signal i sits at 256 + 96 * signalCount + 8 * i (16-byte labels and 80-byte
+  // transducers of every signal come first); patch C4's first unit byte to the latin-1 micro sign.
+  const unitAt = (i: number) => 256 + 96 * signals.length + 8 * i;
+  data[unitAt(1)] = 0xb5;
+  const input = v.get('file-input');
+  input.files = [new File([data.slice()], 'micro-spellings.edf')];
+  input.dispatchEvent(new Event('change'));
+  await v.whenIdle();
+  expect(v.state.scales.length).toBe(2);
+  expect(v.state.scales[0]).toBe(v.state.scales[1]);
+  expect(v.state.scales[0]).toBeGreaterThanOrEqual(10);
+  expect(v.state.scales[0]).toBeLessThanOrEqual(100);
 });
