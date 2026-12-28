@@ -33,12 +33,15 @@ it('counts a filtered constant row as flat and a signal below one step as a sign
     return y.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
   };
   for (const sampleRate of [256, 2000, 20000]) {
-    const eeg = { unit: 'uV', sampleRate, physicalMin: -400, physicalMax: 400 };
+    const eeg = { unit: 'uV', sampleRate, physicalMin: -400, physicalMax: 400, bitValue: 800 / 65535 };
     for (const highpass of [0.1, 1]) expect(spread(399.9, sampleRate, highpass), `${sampleRate} Hz`).toBeLessThan(flatLimit([eeg], 'uV'));
     // One of three electrodes moves by one step of 16 bits: the average reference leaves a third of a step.
     expect(800 / 65535 / 3).toBeGreaterThan(100 * flatLimit([eeg], 'uV'));
   }
   // A coarse channel with the same unit does not hide a signal of a few microvolts.
-  expect(flatLimit([{ unit: '\u00b5V', sampleRate: 512, physicalMin: -3.2e6, physicalMax: 3.2e6 }], 'uV')).toBeLessThan(0.01);
+  expect(flatLimit([{ unit: '\u00b5V', sampleRate: 512, physicalMin: -3.2e6, physicalMax: 3.2e6, bitValue: 6.4e6 / 65535 }], 'uV')).toBeLessThan(0.01);
+  // A narrow range far from zero: a third of a step still counts.
+  const narrow = { unit: 'uV', sampleRate: 20000, physicalMin: 999, physicalMax: 1000, bitValue: 1 / 65535 };
+  expect(narrow.bitValue / 3).toBeGreaterThan(flatLimit([narrow], 'uV'));
   expect(flatLimit([], 'uV')).toBe(0);
 });
